@@ -908,11 +908,49 @@ async function apagarRegistrosDia() {
 //   • sábado não compensa falta nem gera crédito (regra de 2026-11-02);
 //   • total = valor diário × dias úteis da quinzena SEGUINTE (pagamento
 //     antecipado), desconto limitado a esse número de dias.
-let passQIni = null;
-function mudarQuinzenaPass(delta) {
-  const d = new Date(passQIni);
-  if (delta < 0) d.setDate(d.getDate() - 1); else d.setTime(fimQuinzena(passQIni).getTime());
-  passQIni = quinzenaDe(d);
+// Períodos SEMANAIS (2026-11-30): o mapa usa a mesma janela de faltas do
+// Caixa (Passagens da Semana) — passagensPagasDe a passagensPagasAte de
+// configuracoes/geral, pagando os 5 dias úteis seguintes. Antes o mapa
+// continuava por quinzena (16–30/11) enquanto o Caixa já era semanal, e os
+// dois davam valores diferentes. Navegando: cada período = 5 dias úteis;
+// antes de 16/11/2026 (início das semanais) volta pras quinzenas antigas.
+let passPer = null; // { ini, fim } — fim inclusivo
+const INICIO_PASS_SEMANAL = new Date(2026, 10, 16);
+const DIAS_UTEIS_PASS = 5;
+const _dataBR = s => { const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(s || ''); return m ? new Date(+m[3], +m[2] - 1, +m[1]) : null; };
+async function periodoPassagensAtual() {
+  try {
+    const c = await db.collection('configuracoes').doc('geral').get();
+    const de = c.exists ? _dataBR(c.data().passagensPagasDe) : null;
+    const ate = c.exists ? _dataBR(c.data().passagensPagasAte) : null;
+    if (de && ate) return { ini: de, fim: ate };
+  } catch (e) { console.error('Falha ao ler passagensPagasDe/Ate:', e); }
+  const q = quinzenaDe(new Date()), f = fimQuinzena(q); f.setDate(f.getDate() - 1);
+  return { ini: q, fim: f };
+}
+async function mudarQuinzenaPass(delta) {
+  const fer = await carregarFeriadosRP();
+  const ehUtil = d => d.getDay() >= 1 && d.getDay() <= 5 && !fer.has(isoDe(d));
+  if (delta > 0) {
+    const ini = new Date(passPer.fim); ini.setDate(ini.getDate() + 1);
+    if (ini < INICIO_PASS_SEMANAL) {
+      const f = fimQuinzena(quinzenaDe(ini)); f.setDate(f.getDate() - 1);
+      passPer = { ini, fim: f };
+    } else {
+      let n = 0, d = new Date(ini);
+      for (let i = 0; i < 40; i++, d.setDate(d.getDate() + 1)) if (ehUtil(d) && ++n === DIAS_UTEIS_PASS) break;
+      passPer = { ini, fim: new Date(d) };
+    }
+  } else {
+    const fim = new Date(passPer.ini); fim.setDate(fim.getDate() - 1);
+    if (fim < INICIO_PASS_SEMANAL) {
+      passPer = { ini: quinzenaDe(fim), fim };
+    } else {
+      let n = 0, d = new Date(fim);
+      for (let i = 0; i < 40; i++, d.setDate(d.getDate() - 1)) if (ehUtil(d) && ++n === DIAS_UTEIS_PASS) break;
+      passPer = { ini: d < INICIO_PASS_SEMANAL ? new Date(INICIO_PASS_SEMANAL) : new Date(d), fim };
+    }
+  }
   abrirMapaPassagens();
 }
 
@@ -974,11 +1012,11 @@ function imprimirRelPassagem() {
 document.addEventListener('keydown', e => { if (e.key === 'Escape') fecharRelPassagem(); });
 
 async function abrirMapaPassagens() {
-  if (!passQIni) passQIni = quinzenaDe(new Date());
   document.getElementById('tela-pass').style.display = 'flex';
-  const inicio = new Date(passQIni);
-  const fim = fimQuinzena(inicio);
-  const ultimo = new Date(fim); ultimo.setDate(ultimo.getDate() - 1);
+  if (!passPer) passPer = await periodoPassagensAtual();
+  const inicio = new Date(passPer.ini);
+  const ultimo = new Date(passPer.fim);
+  const fim = new Date(ultimo); fim.setDate(fim.getDate() + 1); // exclusivo = 1º dia pago
   const dm = d => `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`;
   document.getElementById('pass-titulo').textContent = `Mapa de passagens — ${dm(inicio)} a ${dm(ultimo)}/${ultimo.getFullYear()}`;
   const corpo = document.getElementById('pass-corpo');
