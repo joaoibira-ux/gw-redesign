@@ -5992,7 +5992,7 @@ exports.checarWhatsAppDiario = onSchedule(
 // status "fechado"). Esta função roda TODO DIA às 9:00: garante que o
 // período mais recente já vencido tenha documento (status "pendente") e,
 // pra cada balanço ainda não fechado, manda WhatsApp pro João — pedindo a
-// medição do período (módulo Medições, data dentro do período) se ainda
+// medição do período (a primeira registrada depois do fim dele) se ainda
 // não foi registrada, ou só o fechamento se a medição já está lá. Para
 // sozinha quando o balanço é fechado.
 const INICIO_BALANCOS_ISO = "2026-11-30"; // primeiro período: 16–30/11/2026
@@ -6016,6 +6016,10 @@ function _ultimoFimPeriodoBalanco(hojeISO) {
 function _inicioPeriodoBalanco(fimISO) {
   const [a, m, d] = fimISO.split("-").map(Number);
   return _isoLocal(new Date(a, m - 1, d === 15 ? 1 : 16));
+}
+function _fimPeriodoSeguinteBalanco(fimISO) {
+  const [a, m, d] = fimISO.split("-").map(Number);
+  return _isoLocal(d === 15 ? new Date(a, m, 0) : new Date(a, m, 15));
 }
 function _dataMedicaoISO(s) {
   const mm = /^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/.exec(String(s || "").trim());
@@ -6044,7 +6048,15 @@ exports.lembreteBalancoPendente = onSchedule(
       db.collection("balancos").get(),
       db.collection("medicoes").get()
     ]);
-    const medicoes = medSnap.docs.map(d => ({ nome: d.data().nome || "?", iso: _dataMedicaoISO(d.data().data) })).filter(m => m.iso);
+    // Data de REGISTRO da medição (criadoEm, em horário de Brasília; cai pro
+    // campo "data" se não houver) — a medição do período é a primeira
+    // registrada depois do fim dele (pedido do João, 2026-12-01).
+    const medicoes = medSnap.docs.map(d => {
+      const m = d.data();
+      const c = m.criadoEm && m.criadoEm.toDate ? m.criadoEm.toDate() : null;
+      const iso = c ? c.toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" }) : _dataMedicaoISO(m.data);
+      return { nome: m.nome || "?", iso };
+    }).filter(m => m.iso);
     const pendentes = balSnap.docs
       .map(d => ({ id: d.id, ...d.data() }))
       .filter(b => b.status !== "fechado" && b.periodoFim && b.periodoFim <= hojeISO)
@@ -6055,11 +6067,12 @@ exports.lembreteBalancoPendente = onSchedule(
     }
 
     const linhas = pendentes.map(b => {
-      const meds = medicoes.filter(m => m.iso >= b.periodoIni && m.iso <= b.periodoFim).map(m => m.nome);
+      const ate = _fimPeriodoSeguinteBalanco(b.periodoFim);
+      const meds = medicoes.filter(m => m.iso > b.periodoFim && m.iso <= ate).sort((x, y) => x.iso.localeCompare(y.iso)).map(m => m.nome);
       const per = `${_dmyIso(b.periodoIni)} a ${_dmyIso(b.periodoFim)}`;
       return meds.length
         ? `• ${per}: medição registrada (${meds.join(", ")}) — falta só fechar o balanço.`
-        : `• ${per}: ⚠️ falta registrar a MEDIÇÃO do período.`;
+        : `• ${per}: ⚠️ falta registrar a MEDIÇÃO (a primeira registrada depois de ${_dmyIso(b.periodoFim)}).`;
     });
     const texto = [
       `📊 Balanço${pendentes.length > 1 ? "s" : ""} pendente${pendentes.length > 1 ? "s" : ""}:`,

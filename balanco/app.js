@@ -1,4 +1,4 @@
-const VERSAO = "1.1";
+const VERSAO = "1.2";
 document.getElementById("versao-app").textContent = "v" + VERSAO;
 
 firebase.initializeApp({
@@ -218,7 +218,7 @@ function renderizar(d) {
 // ── Balanços quinzenais (pedido do João, 2026-12-01) ─────────────────────
 // Todo dia 15 e todo fim de mês fecha um balanço (junto com a folha do
 // mesmo período). Antes de fechar, confere se a medição do período foi
-// registrada (módulo Medições, data dentro do período). Enquanto houver
+// registrada (módulo Medições: a primeira registrada depois do fim do período). Enquanto houver
 // balanço pendente, a função lembreteBalancoPendente (functions/index.js)
 // manda WhatsApp pro João todo dia. Fechar = gravar em balancos/{AAAA-MM-DD
 // do fim do período} uma foto dos valores do balanço no momento.
@@ -241,11 +241,23 @@ function ultimoFimPeriodo(hoje) {
 function inicioDoPeriodo(fim) {
   return new Date(fim.getFullYear(), fim.getMonth(), fim.getDate() === 15 ? 1 : 16);
 }
+// Medição do período = a(s) primeira(s) medição(ões) REGISTRADA(S) depois do
+// fim do período (pedido do João, 2026-12-01): o balanço de 16–30/11 usa a
+// medição registrada a partir de 01/12; o de 01–15/12, a registrada a partir
+// de 16/12. Janela: do dia seguinte ao fim até o fim do período seguinte.
+// Data de registro = criadoEm (cai pro campo "data" se não houver).
+function fimPeriodoSeguinte(fim) {
+  return fim.getDate() === 15 ? new Date(fim.getFullYear(), fim.getMonth() + 1, 0) : new Date(fim.getFullYear(), fim.getMonth() + 1, 15);
+}
+function dataRegistroMedicao(m) {
+  const c = m.criadoEm && m.criadoEm.toDate ? m.criadoEm.toDate() : null;
+  return c ? new Date(c.getFullYear(), c.getMonth(), c.getDate()) : parseData(m.data);
+}
 function medicoesDoPeriodo(ini, fim) {
-  return _medicoes.filter(m => {
-    const d = parseData(m.data);
-    return d && d >= ini && d <= fim;
-  });
+  const ate = fimPeriodoSeguinte(fim);
+  return _medicoes
+    .filter(m => { const d = dataRegistroMedicao(m); return d && d > fim && d <= ate; })
+    .sort((a, b) => dataRegistroMedicao(a) - dataRegistroMedicao(b));
 }
 // Pendentes = documentos não fechados + o período mais recente se ainda não
 // tiver documento (a função diária cria o documento, mas a tela não espera).
@@ -266,7 +278,7 @@ function renderBalancosPeriodo() {
     const meds = medicoesDoPeriodo(ini, fim);
     const medTxt = meds.length
       ? `<span class="bp-ok">✓ Medição: ${meds.map(m => escHtml(m.nome)).join(", ")}</span>`
-      : `<span class="bp-falta">⚠ Medição do período não registrada</span>`;
+      : `<span class="bp-falta">⚠ Falta registrar a medição (a partir de ${dmy(new Date(fim.getFullYear(), fim.getMonth(), fim.getDate() + 1))})</span>`;
     return `<div class="bp-item">
       <div><b>${dmy(ini)} a ${dmy(fim)}</b><br>${medTxt}</div>
       <button class="bp-btn${meds.length ? "" : " sem-med"}" onclick="fecharBalanco('${b.id}')">${meds.length ? "Fechar balanço" : "Fechar sem medição"}</button>
@@ -301,7 +313,7 @@ async function fecharBalanco(id) {
   const meds = medicoesDoPeriodo(ini, fim);
   const per = `${dmy(ini)} a ${dmy(fim)}`;
   if (!meds.length) {
-    const pin = prompt(`Nenhuma medição registrada com data entre ${per}.\n\nPra fechar o balanço mesmo assim, digite o PIN completo:`);
+    const pin = prompt(`Nenhuma medição registrada depois de ${dmy(fim)} pra este período (${per}).\n\nPra fechar o balanço mesmo assim, digite o PIN completo:`);
     if (pin === null) return;
     if (pin.trim() !== PIN_COMPLETO) { alert("PIN incorreto."); return; }
   } else if (!confirm(`Fechar o balanço de ${per}?\n\nMedição: ${meds.map(m => m.nome).join(", ")}\nPatrimônio Líquido agora: ${fmtMoeda(_fotoAtual.patrimonioLiquido)}`)) return;
