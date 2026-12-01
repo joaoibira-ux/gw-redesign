@@ -5986,6 +5986,94 @@ exports.checarWhatsAppDiario = onSchedule(
   }
 );
 
+// ── Balanços quinzenais: lembrete diário (pedido do João, 2026-12-01) ────
+// Todo dia 15 e todo fim de mês fecha um balanço (tela Balanço, botão
+// "Fechar balanço" — grava balancos/{AAAA-MM-DD do fim do período} com
+// status "fechado"). Esta função roda TODO DIA às 9:00: garante que o
+// período mais recente já vencido tenha documento (status "pendente") e,
+// pra cada balanço ainda não fechado, manda WhatsApp pro João — pedindo a
+// medição do período (módulo Medições, data dentro do período) se ainda
+// não foi registrada, ou só o fechamento se a medição já está lá. Para
+// sozinha quando o balanço é fechado.
+const INICIO_BALANCOS_ISO = "2026-11-30"; // primeiro período: 16–30/11/2026
+const NUMERO_JOAO = "5581992114764";
+const LINK_BALANCO = "https://sistema.gwrevestimentos.com.br/balanco/";
+
+function _isoLocal(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+function _dmyIso(iso) {
+  const [a, m, d] = iso.split("-");
+  return `${d}/${m}/${a}`;
+}
+function _ultimoFimPeriodoBalanco(hojeISO) {
+  const [a, m, d] = hojeISO.split("-").map(Number);
+  const ultimoDia = new Date(a, m, 0).getDate();
+  if (d === ultimoDia) return hojeISO;
+  if (d >= 15) return _isoLocal(new Date(a, m - 1, 15));
+  return _isoLocal(new Date(a, m - 1, 0));
+}
+function _inicioPeriodoBalanco(fimISO) {
+  const [a, m, d] = fimISO.split("-").map(Number);
+  return _isoLocal(new Date(a, m - 1, d === 15 ? 1 : 16));
+}
+function _dataMedicaoISO(s) {
+  const mm = /^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/.exec(String(s || "").trim());
+  if (!mm) return null;
+  const ano = mm[3].length === 2 ? "20" + mm[3] : mm[3];
+  return `${ano}-${mm[2].padStart(2, "0")}-${mm[1].padStart(2, "0")}`;
+}
+
+exports.lembreteBalancoPendente = onSchedule(
+  { schedule: "0 9 * * *", timeZone: "America/Sao_Paulo", secrets: [evolutionApiKey] },
+  async () => {
+    const hojeISO = new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
+    const ultFim = _ultimoFimPeriodoBalanco(hojeISO);
+    if (ultFim >= INICIO_BALANCOS_ISO) {
+      const ref = db.collection("balancos").doc(ultFim);
+      const snap = await ref.get();
+      if (!snap.exists) {
+        await ref.set({
+          periodoIni: _inicioPeriodoBalanco(ultFim), periodoFim: ultFim, status: "pendente",
+          criadoEm: admin.firestore.FieldValue.serverTimestamp()
+        });
+      }
+    }
+
+    const [balSnap, medSnap] = await Promise.all([
+      db.collection("balancos").get(),
+      db.collection("medicoes").get()
+    ]);
+    const medicoes = medSnap.docs.map(d => ({ nome: d.data().nome || "?", iso: _dataMedicaoISO(d.data().data) })).filter(m => m.iso);
+    const pendentes = balSnap.docs
+      .map(d => ({ id: d.id, ...d.data() }))
+      .filter(b => b.status !== "fechado" && b.periodoFim && b.periodoFim <= hojeISO)
+      .sort((a, b) => a.periodoFim.localeCompare(b.periodoFim));
+    if (!pendentes.length) {
+      logger.info("[lembreteBalancoPendente] nenhum balanço pendente");
+      return;
+    }
+
+    const linhas = pendentes.map(b => {
+      const meds = medicoes.filter(m => m.iso >= b.periodoIni && m.iso <= b.periodoFim).map(m => m.nome);
+      const per = `${_dmyIso(b.periodoIni)} a ${_dmyIso(b.periodoFim)}`;
+      return meds.length
+        ? `• ${per}: medição registrada (${meds.join(", ")}) — falta só fechar o balanço.`
+        : `• ${per}: ⚠️ falta registrar a MEDIÇÃO do período.`;
+    });
+    const texto = [
+      `📊 Balanço${pendentes.length > 1 ? "s" : ""} pendente${pendentes.length > 1 ? "s" : ""}:`,
+      "",
+      ...linhas,
+      "",
+      `Feche em: ${LINK_BALANCO}`,
+      "(Esse lembrete chega todo dia até o balanço ser fechado.)"
+    ].join("\n");
+    await enviarWhatsAppEvolution(texto, evolutionApiKey.value(), [NUMERO_JOAO]);
+    logger.info("[lembreteBalancoPendente] enviado", { pendentes: pendentes.map(b => b.id) });
+  }
+);
+
 // Roda de segunda a sexta às 9:59 (não roda sábado nem domingo) e manda a
 // imagem do extrato de refeições (café da manhã: entrada antes das 7h;
 // almoço: entrada antes das 10:30) do dia atual pelo WhatsApp — mesma

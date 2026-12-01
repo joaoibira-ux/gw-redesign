@@ -1,4 +1,4 @@
-const VERSION = "balanco-v1.0";
+const VERSION = "balanco-v1.1";
 const ASSETS = ["./index.html", "./style.css", "./app.js"];
 
 self.addEventListener("install", e => {

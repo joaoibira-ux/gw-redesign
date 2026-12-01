@@ -1,4 +1,4 @@
-const VERSAO = "1.0";
+const VERSAO = "1.1";
 document.getElementById("versao-app").textContent = "v" + VERSAO;
 
 firebase.initializeApp({
@@ -122,11 +122,15 @@ function linhaSimples(label, valor) {
 async function carregar() {
   document.getElementById("conteudo").innerHTML = '<div class="loading">Carregando...</div>';
   try {
-    const [lancSnap, receberSnap, pagarSnap] = await Promise.all([
+    const [lancSnap, receberSnap, pagarSnap, balSnap, medSnap] = await Promise.all([
       db.collection("lancamentos").get(),
       db.collection("contasReceber").get(),
       db.collection("contasPagar").get(),
+      db.collection("balancos").get(),
+      db.collection("medicoes").get(),
     ]);
+    _balancos = balSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+    _medicoes = medSnap.docs.map(d => ({ id: d.id, ...d.data() }));
 
     const lancamentos = lancSnap.docs.map(d => d.data());
     const saldos = calcularSaldosCaixa(lancamentos);
@@ -171,7 +175,14 @@ function renderizar(d) {
   const patrimonioLiquido = totalAtivo - totalPassivo;
   const cor = patrimonioLiquido >= 0 ? "positivo" : "negativo";
 
-  document.getElementById("conteudo").innerHTML = `
+  _fotoAtual = {
+    caixaCef: saldos.cef, caixaInter: saldos.inter, caixaBancos,
+    contasReceber: d.totalReceber, contasPagar: d.totalPagar,
+    sociosPagar: itensSociosPagar.map(i => ({ nome: i.label, valor: i.valor })), totalSociosPagar,
+    totalAtivo, totalPassivo, patrimonioLiquido
+  };
+
+  document.getElementById("conteudo").innerHTML = renderBalancosPeriodo() + `
     <div class="bal-secao-titulo">ATIVO</div>
     <div class="bal-card">
       ${blocoLinha("caixa", "Caixa e Bancos", caixaBancos, "positivo", itensCaixa, i => linhaSimples(i.label, i.valor), "—")}
@@ -202,6 +213,113 @@ function renderizar(d) {
     </div>
     <p class="bal-nota">Toque numa linha pra ver o detalhamento.</p>
   `;
+}
+
+// ── Balanços quinzenais (pedido do João, 2026-12-01) ─────────────────────
+// Todo dia 15 e todo fim de mês fecha um balanço (junto com a folha do
+// mesmo período). Antes de fechar, confere se a medição do período foi
+// registrada (módulo Medições, data dentro do período). Enquanto houver
+// balanço pendente, a função lembreteBalancoPendente (functions/index.js)
+// manda WhatsApp pro João todo dia. Fechar = gravar em balancos/{AAAA-MM-DD
+// do fim do período} uma foto dos valores do balanço no momento.
+const INICIO_BALANCOS = new Date(2026, 10, 30); // primeiro período: 16–30/11/2026
+const PIN_COMPLETO = "2248";
+let _balancos = [], _medicoes = [], _fotoAtual = null;
+
+const isoDe = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const dmy = d => `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}/${d.getFullYear()}`;
+const deIso = s => { const [a, m, d] = s.split("-").map(Number); return new Date(a, m - 1, d); };
+
+// Último fim de período (dia 15 ou último dia do mês) que já chegou.
+function ultimoFimPeriodo(hoje) {
+  const h = new Date(hoje.getFullYear(), hoje.getMonth(), hoje.getDate());
+  const ultimoDia = new Date(h.getFullYear(), h.getMonth() + 1, 0).getDate();
+  if (h.getDate() === ultimoDia) return h;
+  if (h.getDate() >= 15) return new Date(h.getFullYear(), h.getMonth(), 15);
+  return new Date(h.getFullYear(), h.getMonth(), 0);
+}
+function inicioDoPeriodo(fim) {
+  return new Date(fim.getFullYear(), fim.getMonth(), fim.getDate() === 15 ? 1 : 16);
+}
+function medicoesDoPeriodo(ini, fim) {
+  return _medicoes.filter(m => {
+    const d = parseData(m.data);
+    return d && d >= ini && d <= fim;
+  });
+}
+// Pendentes = documentos não fechados + o período mais recente se ainda não
+// tiver documento (a função diária cria o documento, mas a tela não espera).
+function balancosPendentes() {
+  const porId = new Map(_balancos.map(b => [b.id, b]));
+  const ult = ultimoFimPeriodo(new Date());
+  if (ult >= INICIO_BALANCOS && !porId.has(isoDe(ult))) {
+    porId.set(isoDe(ult), { id: isoDe(ult), periodoIni: isoDe(inicioDoPeriodo(ult)), periodoFim: isoDe(ult), status: "pendente" });
+  }
+  return [...porId.values()].filter(b => b.status !== "fechado").sort((a, b) => a.id.localeCompare(b.id));
+}
+
+function renderBalancosPeriodo() {
+  const pend = balancosPendentes();
+  const fechados = _balancos.filter(b => b.status === "fechado").sort((a, b) => b.id.localeCompare(a.id)).slice(0, 6);
+  const linhaPend = b => {
+    const ini = deIso(b.periodoIni), fim = deIso(b.periodoFim);
+    const meds = medicoesDoPeriodo(ini, fim);
+    const medTxt = meds.length
+      ? `<span class="bp-ok">✓ Medição: ${meds.map(m => escHtml(m.nome)).join(", ")}</span>`
+      : `<span class="bp-falta">⚠ Medição do período não registrada</span>`;
+    return `<div class="bp-item">
+      <div><b>${dmy(ini)} a ${dmy(fim)}</b><br>${medTxt}</div>
+      <button class="bp-btn${meds.length ? "" : " sem-med"}" onclick="fecharBalanco('${b.id}')">${meds.length ? "Fechar balanço" : "Fechar sem medição"}</button>
+    </div>`;
+  };
+  const linhaFech = b => `<div class="bal-linha" onclick="toggleDetalhe('bf-${b.id}')">
+      <span class="bal-label">${dmy(deIso(b.periodoIni))} a ${dmy(deIso(b.periodoFim))}</span>
+      <span class="bal-valor ${b.foto && b.foto.patrimonioLiquido >= 0 ? "positivo" : "negativo"}">${fmtMoeda(b.foto ? b.foto.patrimonioLiquido : 0)}</span>
+    </div>
+    <div class="bal-detalhe" id="detalhe-bf-${b.id}" style="display:none">${b.foto ? [
+      linhaSimples("Caixa e Bancos", b.foto.caixaBancos),
+      linhaSimples("Contas a Receber", b.foto.contasReceber),
+      linhaSimples("Total do Ativo", b.foto.totalAtivo),
+      linhaSimples("Contas a Pagar", b.foto.contasPagar),
+      linhaSimples("A Pagar a Sócios", b.foto.totalSociosPagar),
+      linhaSimples("Total do Passivo", b.foto.totalPassivo),
+      linhaSimples("Medições: " + ((b.medicoes || []).map(m => m.nome).join(", ") || "nenhuma (fechado sem medição)"), (b.medicoes || []).reduce((s, m) => s + (Number(m.valor) || 0), 0)),
+      `<div class="detalhe-vazio">Fechado em ${escHtml(b.fechadoEmTxt || "")}</div>`
+    ].join("") : ""}</div>`;
+  return `
+    <div class="bal-secao-titulo">BALANÇOS QUINZENAIS</div>
+    <div class="bal-card">
+      ${pend.length ? pend.map(linhaPend).join("") : `<div class="detalhe-vazio">Nenhum balanço pendente.</div>`}
+      ${fechados.length ? `<div class="bal-sep forte"></div><div class="bp-sub">Fechados (Patrimônio Líquido)</div>${fechados.map(linhaFech).join("")}` : ""}
+    </div>`;
+}
+
+async function fecharBalanco(id) {
+  const b = balancosPendentes().find(x => x.id === id);
+  if (!b || !_fotoAtual) return;
+  const ini = deIso(b.periodoIni), fim = deIso(b.periodoFim);
+  const meds = medicoesDoPeriodo(ini, fim);
+  const per = `${dmy(ini)} a ${dmy(fim)}`;
+  if (!meds.length) {
+    const pin = prompt(`Nenhuma medição registrada com data entre ${per}.\n\nPra fechar o balanço mesmo assim, digite o PIN completo:`);
+    if (pin === null) return;
+    if (pin.trim() !== PIN_COMPLETO) { alert("PIN incorreto."); return; }
+  } else if (!confirm(`Fechar o balanço de ${per}?\n\nMedição: ${meds.map(m => m.nome).join(", ")}\nPatrimônio Líquido agora: ${fmtMoeda(_fotoAtual.patrimonioLiquido)}`)) return;
+  try {
+    await db.collection("balancos").doc(id).set({
+      periodoIni: b.periodoIni, periodoFim: b.periodoFim, status: "fechado",
+      foto: _fotoAtual,
+      medicoes: meds.map(m => ({ id: m.id, nome: m.nome || "", data: m.data || "", valor: Number(m.valor) || 0 })),
+      semMedicao: !meds.length,
+      fechadoEm: firebase.firestore.FieldValue.serverTimestamp(),
+      fechadoEmTxt: new Date().toLocaleString("pt-BR")
+    }, { merge: true });
+    alert(`Balanço de ${per} fechado.`);
+    carregar();
+  } catch (e) {
+    console.error(e);
+    alert("Erro ao fechar o balanço: " + e.message);
+  }
 }
 
 carregar();

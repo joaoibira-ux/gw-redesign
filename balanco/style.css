@@ -157,3 +157,12 @@ header {
   padding: 16px 12px 0;
   line-height: 1.5;
 }
+
+/* Balanços quinzenais (2026-12-01) */
+.bp-item { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:12px 14px; border-bottom:1px solid #eee; font-size:0.88rem; }
+.bp-item:last-child { border-bottom:none; }
+.bp-ok { color:#2e7d32; font-size:0.8rem; }
+.bp-falta { color:#c62828; font-size:0.8rem; font-weight:600; }
+.bp-btn { background:#1a3322; color:#fff; border:none; border-radius:8px; padding:8px 12px; font-size:0.8rem; font-weight:600; cursor:pointer; white-space:nowrap; }
+.bp-btn.sem-med { background:#8d6e63; }
+.bp-sub { padding:8px 14px 2px; font-size:0.72rem; color:#888; text-transform:uppercase; letter-spacing:0.04em; }
