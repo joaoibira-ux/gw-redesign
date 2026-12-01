@@ -122,11 +122,10 @@ function linhaSimples(label, valor) {
 async function carregar() {
   document.getElementById("conteudo").innerHTML = '<div class="loading">Carregando...</div>';
   try {
-    const [lancSnap, receberSnap, pagarSnap, almoxSnap] = await Promise.all([
+    const [lancSnap, receberSnap, pagarSnap] = await Promise.all([
       db.collection("lancamentos").get(),
       db.collection("contasReceber").get(),
       db.collection("contasPagar").get(),
-      db.collection("almoxarifado").get(),
     ]);
 
     const lancamentos = lancSnap.docs.map(d => d.data());
@@ -144,20 +143,9 @@ async function carregar() {
       .filter(c => c.status === "aberto");
     const totalPagar = itensPagar.reduce((s, c) => s + (Number(c.valor) || 0), 0);
 
-    // Almoxarifado: valor unitário x (quantidade total - já entregue) — só
-    // esse tem preço por item cadastrado. Estoques (matéria-prima) não tem
-    // valor unitário no cadastro, por isso fica de fora da conta em R$.
-    const itensAlmox = almoxSnap.docs
-      .map(d => ({ id: d.id, ...d.data() }))
-      .map(a => {
-        const entregue = (a.entregas || []).reduce((s, e) => s + (Number(e.quantidade) || 0), 0);
-        const disponivel = Math.max(0, (Number(a.quantidadeTotal) || 0) - entregue);
-        return { nome: a.nome, valorTotal: disponivel * (Number(a.valor) || 0), disponivel };
-      })
-      .filter(a => a.valorTotal > 0);
-    const totalAlmox = itensAlmox.reduce((s, a) => s + a.valorTotal, 0);
-
-    renderizar({ saldos, itensReceber, totalReceber, itensPagar, totalPagar, itensAlmox, totalAlmox });
+    // Almoxarifado e "A Receber de Sócios" saíram do Ativo (pedido do João,
+    // 2026-12-01). "A Pagar a Sócios" continua no Passivo.
+    renderizar({ saldos, itensReceber, totalReceber, itensPagar, totalPagar });
   } catch (e) {
     console.error(e);
     document.getElementById("conteudo").innerHTML = '<p class="empty">Erro ao carregar. Tente novamente.</p>';
@@ -166,11 +154,6 @@ async function carregar() {
 
 function renderizar(d) {
   const { saldos } = d;
-
-  const itensSociosReceber = [];
-  if (saldos.joao > 0)    itensSociosReceber.push({ label: "João Albérico", valor: saldos.joao });
-  if (saldos.horacio > 0) itensSociosReceber.push({ label: "Horácio Forte", valor: saldos.horacio });
-  const totalSociosReceber = itensSociosReceber.reduce((s, i) => s + i.valor, 0);
 
   const itensSociosPagar = [];
   if (saldos.joao < 0)    itensSociosPagar.push({ label: "João Albérico", valor: -saldos.joao });
@@ -183,7 +166,7 @@ function renderizar(d) {
     { label: "INTER (JOAO)", valor: saldos.inter }
   ];
 
-  const totalAtivo = caixaBancos + d.totalReceber + d.totalAlmox + totalSociosReceber;
+  const totalAtivo = caixaBancos + d.totalReceber;
   const totalPassivo = d.totalPagar + totalSociosPagar;
   const patrimonioLiquido = totalAtivo - totalPassivo;
   const cor = patrimonioLiquido >= 0 ? "positivo" : "negativo";
@@ -193,8 +176,6 @@ function renderizar(d) {
     <div class="bal-card">
       ${blocoLinha("caixa", "Caixa e Bancos", caixaBancos, "positivo", itensCaixa, i => linhaSimples(i.label, i.valor), "—")}
       ${blocoLinha("receber", "Contas a Receber", d.totalReceber, "positivo", d.itensReceber, c => linhaSimples(c.descricao, c.valor), "Nenhuma conta a receber em aberto.")}
-      ${blocoLinha("almox", "Almoxarifado", d.totalAlmox, "positivo", d.itensAlmox, a => linhaSimples(`${a.nome} (${a.disponivel})`, a.valorTotal), "Sem itens com valor cadastrado.")}
-      ${blocoLinha("socios-receber", "A Receber de Sócios", totalSociosReceber, "positivo", itensSociosReceber, i => linhaSimples(i.label, i.valor), "Nenhum sócio com saldo positivo.")}
       <div class="bal-sep forte"></div>
       <div class="bal-linha bal-total">
         <span class="bal-label">Total do Ativo</span>
@@ -219,7 +200,7 @@ function renderizar(d) {
         <span class="bal-valor ${cor}">${fmtMoeda(patrimonioLiquido)}</span>
       </div>
     </div>
-    <p class="bal-nota">Toque numa linha pra ver o detalhamento. Estoque de matéria-prima (módulo Estoques) não entra no valor — não tem preço por item cadastrado, só o Almoxarifado (EPI/Ferramentas) tem.</p>
+    <p class="bal-nota">Toque numa linha pra ver o detalhamento.</p>
   `;
 }
 
