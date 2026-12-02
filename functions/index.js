@@ -5024,13 +5024,15 @@ async function sincronizarDiariasAjudantesPorPonto(periodoForcado) {
     for (let dom = new Date(quinzenaInicio); dom <= quinzenaFim && dom <= hojeSemHora; dom.setDate(dom.getDate() + 1)) {
       if (dom.getDay() !== 0) continue;
       const segunda = new Date(dom); segunda.setDate(segunda.getDate() - 6);
-      let completa = true;
+      // Semana inteira antes da admissão não dá repouso (ver folha/app.js, 2026-12-02).
+      let completa = true, considerados = 0;
       for (let i = 0; i < 5; i++) {
         const dia = new Date(segunda); dia.setDate(dia.getDate() + i);
         if (ehFeriadoSync(dia) || (admissao && dia < admissao)) continue;
+        considerados++;
         if (!trabalhou(func.id, dia)) { completa = false; break; }
       }
-      if (!completa) continue;
+      if (!completa || considerados === 0) continue;
       const sabado = new Date(dom); sabado.setDate(sabado.getDate() - 1);
       if (!jaPago(sabado)) add(sabado, { valor: valorDiaria(func, sabado), repouso: true });
       if (!jaPago(dom))    add(new Date(dom), { valor: valorDiaria(func, dom), repouso: true });
@@ -5059,14 +5061,27 @@ async function sincronizarDiariasAjudantesPorPonto(periodoForcado) {
       if (info.feriado) item.feriado = true;
       diasParaAdicionar.push(item);
     });
-    if (!diasParaAdicionar.length) continue;
+
+    // Dia já lançado com valor 0 (salário vazio no cadastro na hora do
+    // sincronismo) é recalculado quando o salário existe (ver folha/app.js, 2026-12-02).
+    let corrigidos = 0;
+    const diasCorrigidos = diasAtuais.map(dd => {
+      if (Number(dd.valor) !== 0 || dd.ajusteManual) return dd;
+      const info = novosDias.get(chaveDia(dd));
+      if (!info || !(info.valor > 0)) return dd;
+      corrigidos++;
+      const novo = { ...dd, valor: info.valor };
+      if (info.horas) novo.horas = info.horas;
+      return novo;
+    });
+    if (!diasParaAdicionar.length && !corrigidos) continue;
 
     await docRef.set({
       funcionarioId:   func.id || "",
       funcionarioNome: func.nome,
       cargo:           func.cargo || "",
-      diaria:          docSnap.exists ? (docSnap.data().diaria ?? valorDiaria(func, hoje)) : valorDiaria(func, hoje),
-      dias:            [...diasAtuais, ...diasParaAdicionar]
+      diaria:          (docSnap.exists && docSnap.data().diaria) || valorDiaria(func, hoje),
+      dias:            [...diasCorrigidos, ...diasParaAdicionar]
     }, { merge: true });
     totalSincronizados++;
     detalhes.push({ funcionario: func.nome, diasAdicionados: diasParaAdicionar });
