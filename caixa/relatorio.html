@@ -1949,24 +1949,14 @@
     return buscarAdiantamentoItens(adiantLista, nomeFuncionario, cpfFuncionario).reduce((s, e) => s + e.valor, 0);
   }
 
-  // Líquido negativo conta como 0 (pedido do João, 2026-12-05): o desconto de
-  // adiantamento fica limitado ao que a pessoa tem a receber (bruto - INSS -
-  // passagens), consumindo os adiantamentos do mais antigo pro mais novo. O
-  // que não couber continua em aberto no A Receber pra próxima folha (o
-  // último consumido pode ficar parcial: baixa só a parte usada).
-  function aplicarAdiantamentos(itens, disponivel) {
-    let resta = Math.max(0, Math.round(disponivel * 100) / 100);
-    const usados = [];
-    const chave = s => { const [d, m, a] = (s || '').split('/').map(Number); return (a || 0) * 10000 + (m || 0) * 100 + (d || 0); };
-    itens.slice().sort((a, b) => chave(a.data) - chave(b.data)).forEach(e => {
-      if (resta <= 0) return;
-      const usado = Math.min(e.valor, resta);
-      resta = Math.round((resta - usado) * 100) / 100;
-      usados.push({ entrada: e, usado, sobra: Math.round((e.valor - usado) * 100) / 100 });
-    });
-    const total = usados.reduce((s, u) => s + u.usado, 0);
-    const pendente = itens.reduce((s, e) => s + e.valor, 0) - total;
-    return { usados, total, pendente: Math.round(pendente * 100) / 100 };
+  // Líquido negativo (pedido do João, 2026-12-05): TODOS os vales da pessoa
+  // são descontados e a linha mostra o resultado negativo; no total da folha
+  // o negativo conta como 0. No fechamento, o valor negativo vira um NOVO
+  // documento no A Receber (tipo adiantamento), que entra pra desconto na
+  // próxima quinzena. Só vira saldo devedor a parte coberta por vale — um
+  // negativo causado só por INSS/passagens não gera documento.
+  function saldoNegativoAdiant(liquido, adiantTotal) {
+    return liquido < 0 ? Math.round(Math.min(-liquido, adiantTotal) * 100) / 100 : 0;
   }
 
   // Um Ajudante pode ser remunerado por Produção, por Diária, ou pelos dois
@@ -2221,23 +2211,22 @@
         const desc = descontosMap.get(g.funcionario.id) ?? descontosMap.get(normNome(g.funcionario.nome)) ?? { inss: 0, passagens: 0 };
         const inss = desc.inss;
         const passagens = desc.passagens;
-        // Adiantamento limitado ao que sobra; o resto fica pra próxima folha.
-        const ap = aplicarAdiantamentos(itensAd, bruto - inss - passagens);
-        const adiant = ap.total;
-        const liq = Math.max(0, bruto - inss - passagens - adiant);
+        const adiant = itensAd.reduce((s, e) => s + e.valor, 0);
+        const liq = bruto - inss - passagens - adiant; // mostra negativo
+        const vaiProCR = saldoNegativoAdiant(liq, adiant);
         totalBruto     += bruto;
         totalInss      += inss;
         totalPassagens += passagens;
         totalAdiant    += adiant;
-        totalLiqPrev   += liq;
+        totalLiqPrev   += Math.max(0, liq); // negativo conta como 0 no total
         return `
           <div class="prev-linha prev-cols${g.isEncarregado ? ' prev-enc' : ''}">
             <div class="prev-nome">${escHtml(g.funcionario.nome)} <span class="prev-cargo">${escHtml(g.funcionario.cargo||'')}</span></div>
             <div class="prev-valor">${fmt(bruto)}</div>
             <div class="prev-adiant">${inss > 0 ? '- '+fmt(inss) : '—'}</div>
             <div class="prev-adiant">${passagens > 0 ? '- '+fmt(passagens) : '—'}</div>
-            <div class="prev-adiant">${adiant > 0 ? '- '+fmt(adiant) : '—'}${ap.pendente > 0 ? `<div style="font-size:0.7rem;font-weight:600;color:#8d6e63">fica ${fmt(ap.pendente)}</div>` : ''}</div>
-            <div class="prev-liq">${fmt(liq)}</div>
+            <div class="prev-adiant">${adiant > 0 ? '- '+fmt(adiant) : '—'}</div>
+            <div class="prev-liq"${liq < 0 ? ' style="color:#c62828"' : ''}>${liq < 0 ? '- ' + fmt(-liq) : fmt(liq)}${vaiProCR > 0 ? `<div style="font-size:0.68rem;font-weight:600;color:#8d6e63">vai p/ próx. quinzena</div>` : ''}</div>
           </div>`;
       }).join('');
 
@@ -2482,7 +2471,7 @@
       }
       const desc = descontosMap.get(g.funcionario?.id) ?? descontosMap.get(normNome(g.funcionario?.nome)) ?? { inss: 0, passagens: 0 };
       const itensAd = bruto > 0 ? buscarAdiantamentoItens(adiantLista, g.funcionario?.nome, cpfPorId.get(g.funcionario?.id)) : [];
-      const adiant = aplicarAdiantamentos(itensAd, bruto - desc.inss - desc.passagens).total;
+      const adiant = itensAd.reduce((s, e) => s + e.valor, 0);
       totalLiq += Math.max(0, bruto - desc.inss - desc.passagens - adiant); // negativo conta como 0
     });
     return totalLiq;
@@ -2948,7 +2937,7 @@
       const chaveDiaMes = localId => { const [d, m] = String(localId || '').replace(' ½', '').trim().split('/').map(Number); return (m || 0) * 100 + (d || 0); };
 
       const adiantDescontados = new Set(); // paths dos docs de adiantamento abatidos inteiros nesta folha
-      const adiantParcial = new Map();     // path -> { usado, sobra } (abatido só em parte)
+      const saldosNegativos = [];          // líquido negativo → novo documento no A Receber
       let totalLiquidoFechamento = 0;
       grupos.forEach(g => {
         const temProd = !g.isEncarregado && funcTemProducaoLocal(g.funcionario?.cargo, g.funcionario?.nome, g.funcionario?.id);
@@ -2994,35 +2983,28 @@
         // folha, R$ 0 a receber) e marcou como "descontado" R$ 1.750 de
         // adiantamentos de quem nem estava na folha. Esses agora ficam em
         // aberto pra próxima.
-        // Desconto de adiantamento limitado ao que a pessoa tem a receber
-        // (líquido negativo conta como 0 — pedido do João, 2026-12-05). O que
-        // não couber fica em aberto; o último usado pode ficar parcial
-        // (adiantParcial: baixa só a parte usada, o resto continua no A Receber).
+        // Todos os vales são descontados; líquido negativo vira um novo
+        // documento no A Receber pra próxima quinzena (saldoNegativoAdiant).
         const itensAdiant = bruto > 0 ? buscarAdiantamentoItens(adiantLista, g.funcionario.nome, cpfPorId.get(g.funcionario.id)) : [];
-        const apl = aplicarAdiantamentos(itensAdiant, bruto - descFechamento.inss - descFechamento.passagens);
-        apl.usados.forEach(u => {
-          if (!u.entrada.ref) return;
-          if (u.sobra > 0) adiantParcial.set(u.entrada.ref.path, { usado: u.usado, sobra: u.sobra });
-          else adiantDescontados.add(u.entrada.ref.path);
-        });
-        const adiantPessoa = apl.total;
-        const liquidoPessoa = Math.max(0, bruto - descFechamento.inss - descFechamento.passagens - adiantPessoa);
+        itensAdiant.forEach(a => { if (a.ref) adiantDescontados.add(a.ref.path); });
+        const adiantPessoa = itensAdiant.reduce((t, a) => t + a.valor, 0);
+        const liquidoPessoa = bruto - descFechamento.inss - descFechamento.passagens - adiantPessoa;
+        const vaiProCR = saldoNegativoAdiant(liquidoPessoa, adiantPessoa);
+        if (vaiProCR > 0) saldosNegativos.push({ funcionario: g.funcionario, cpf: cpfPorId.get(g.funcionario.id) || null, valor: vaiProCR });
         totalBruto     += bruto;
         totalInssFechamento      += descFechamento.inss;
         totalPassagensFechamento += descFechamento.passagens;
         totalAdiant += adiantPessoa;
-        totalLiquidoFechamento += liquidoPessoa;
+        totalLiquidoFechamento += Math.max(0, liquidoPessoa); // negativo conta como 0
 
         if (bruto > 0) {
           const descontos = [];
           if (descFechamento.inss > 0)      descontos.push({ label: 'INSS',        valor: descFechamento.inss });
           if (descFechamento.passagens > 0) descontos.push({ label: 'Passagens',   valor: descFechamento.passagens });
-          apl.usados.forEach(u => descontos.push({
-            label: 'Adiantamento',
-            meta: [u.entrada.data, u.entrada.origem, u.sobra > 0 ? `parcial, resta ${fmt(u.sobra)}` : ''].filter(Boolean).join(' · '),
-            valor: u.usado
-          }));
-          if (apl.pendente > 0) descontos.push({ label: 'Adiantamento pra próxima folha (não descontado)', meta: `R$ ${fmt(apl.pendente)}`, valor: 0 });
+          itensAdiant.slice()
+            .sort((a, b) => chaveDataBR(a.data) - chaveDataBR(b.data))
+            .forEach(a => descontos.push({ label: 'Adiantamento', meta: [a.data, a.origem].filter(Boolean).join(' · '), valor: a.valor }));
+          if (vaiProCR > 0) descontos.push({ label: 'Saldo negativo → próxima quinzena (A Receber)', meta: `R$ ${fmt(vaiProCR)}`, valor: 0 });
           recibosParaTelegram.push({
             nome: g.funcionario.nome,
             cargo: g.funcionario.cargo || '',
@@ -3161,15 +3143,23 @@
         if (doc.data().status === 'baixado') return;
         if (adiantDescontados.has(doc.ref.path)) {
           batch.update(doc.ref, { status: 'baixado', dataBaixa: hojeBaixaAdiant, baixadoPor: 'folha' });
-        } else if (adiantParcial.has(doc.ref.path)) {
-          // Descontado só em parte: o documento continua em aberto com o saldo.
-          const { usado, sobra } = adiantParcial.get(doc.ref.path);
-          batch.update(doc.ref, {
-            valor: sobra,
-            valorOriginal: doc.data().valorOriginal ?? doc.data().valor,
-            descontosParciais: firebase.firestore.FieldValue.arrayUnion({ data: hojeBaixaAdiant, valor: usado })
-          });
         }
+      });
+
+      // Líquido negativo de quem tinha vale: vira um novo documento no A
+      // Receber (vencimento = hoje → já entra pra desconto na próxima quinzena).
+      saldosNegativos.forEach(sn => {
+        batch.set(db.collection('contasReceber').doc(), {
+          tipo: 'adiantamento',
+          data: hojeBaixaAdiant, vencimento: hojeBaixaAdiant,
+          descricao: `Adiantamento: ${sn.funcionario.nome} — saldo negativo da folha de ${hojeBaixaAdiant}`,
+          valor: sn.valor, status: 'aberto',
+          funcionarioNome: sn.funcionario.nome,
+          funcionarioId: sn.funcionario.id || null,
+          funcionarioCpf: sn.cpf,
+          origemSaldoFolha: true,
+          criadoEm: firebase.firestore.FieldValue.serverTimestamp()
+        });
       });
 
       await batch.commit();
