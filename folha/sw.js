@@ -1,4 +1,4 @@
-const VERSION = "folha-v5.56";
+const VERSION = "folha-v5.57";
 const ASSETS = [
   "./index.html",
   "./style.css?v=4.25",

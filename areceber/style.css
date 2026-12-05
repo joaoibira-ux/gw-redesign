@@ -290,3 +290,16 @@ header {
   padding: 60px 0;
   font-size: 0.9rem;
 }
+
+/* Botão "Alterar vencimento" — só aparece pro PIN 2248 (adiantamentos, 2026-12-05) */
+.btn-venc {
+  margin-left: auto;
+  background: #fff;
+  border: 1px solid #1a3322;
+  color: #1a3322;
+  border-radius: 6px;
+  padding: 3px 8px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+}

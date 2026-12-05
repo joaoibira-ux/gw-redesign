@@ -7,7 +7,7 @@ const firebaseConfig = {
   appId: "1:472820177992:web:2e1b98c9f6ac3a823d0c7d"
 };
 
-const VERSAO = "1.5";
+const VERSAO = "1.6";
 document.getElementById("versao-app").textContent = "v" + VERSAO;
 
 firebase.initializeApp(firebaseConfig);
@@ -49,22 +49,61 @@ function hoje() {
 
 let docsCache = {};
 
+// Adiantamentos de salário viram documentos aqui (criados pelo servidor
+// quando o adiantamento é pago — pedido do João, 2026-12-05). Vencimento
+// nasce igual à data; só o PIN 2248 (João) altera. A Folha só desconta os
+// vencidos; também dá pra baixar direto no Caixa (BAIXA CTAS A RECEBER).
+const PODE_ALTERAR_VENCIMENTO = sessionStorage.getItem("gw_pin") === "2248";
+
+function ehVencido(c) {
+  const venc = parseDataBR(c.vencimento || c.data);
+  const h = new Date(); h.setHours(0, 0, 0, 0);
+  return venc <= h;
+}
+
 function cardHtml(id, c, baixado) {
+  const adiant = c.tipo === "adiantamento";
+  const vencido = adiant && ehVencido(c);
+  const linhaAdiant = adiant ? `
+      <div class="card-meta">
+        <span>Vence: <b>${escHtml(c.vencimento || c.data)}</b></span>
+        ${baixado ? "" : `<span class="badge ${vencido ? "aberto" : "baixado"}">${vencido ? "Vencido · desconta na folha" : "A vencer"}</span>`}
+        ${!baixado && PODE_ALTERAR_VENCIMENTO ? `<button class="btn-venc" onclick="alterarVencimento('${id}')">Alterar vencimento</button>` : ""}
+      </div>` : "";
+  const baixaInfo = baixado && c.dataBaixa
+    ? `<span>Baixa: ${escHtml(c.dataBaixa)}${c.baixadoPor === "folha" ? " (descontado na folha)" : ""}</span>` : "";
   return `
     <div class="card ${baixado ? "baixado" : ""}">
       <div class="card-acoes">
         <button class="btn-del" onclick="excluir('${id}')" title="Excluir">✕</button>
       </div>
       <div class="card-top">
-        <div class="card-desc">${c.numero ? `<span class="card-item-badge">Nº ${escHtml(c.numero)}</span>` : ""}${escHtml(c.descricao)}</div>
+        <div class="card-desc">${adiant ? `<span class="card-item-badge">Adiantamento</span>` : ""}${c.numero ? `<span class="card-item-badge">Nº ${escHtml(c.numero)}</span>` : ""}${escHtml(c.descricao)}</div>
         <div class="card-valor">${fmtMoeda(c.valor)}</div>
       </div>
       <div class="card-meta">
         <span>${escHtml(c.data)}</span>
         <span class="badge ${baixado ? "baixado" : "aberto"}">${baixado ? "Baixado" : "Em aberto"}</span>
-        ${baixado && c.dataBaixa ? `<span>Baixa: ${escHtml(c.dataBaixa)}</span>` : ""}
-      </div>
+        ${baixaInfo}
+      </div>${linhaAdiant}
     </div>`;
+}
+
+function alterarVencimento(id) {
+  if (!PODE_ALTERAR_VENCIMENTO) return;
+  const c = docsCache[id];
+  if (!c || c.status === "baixado") return;
+  const novo = prompt(`Novo vencimento (DD/MM/AAAA):
+
+${c.descricao}
+${fmtMoeda(c.valor)}`, c.vencimento || c.data || "");
+  if (novo === null) return;
+  const v = novo.trim();
+  const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(v);
+  if (!m) { alert("Data inválida. Use DD/MM/AAAA."); return; }
+  const fmt = `${m[1].padStart(2, "0")}/${m[2].padStart(2, "0")}/${m[3]}`;
+  col.doc(id).update({ vencimento: fmt, vencimentoAlteradoEm: firebase.firestore.FieldValue.serverTimestamp() })
+    .catch(e => alert("Erro ao salvar: " + (e.message || e)));
 }
 
 // Ordena por data e, no empate (ex: várias retenções todas vencendo

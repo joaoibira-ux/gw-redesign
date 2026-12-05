@@ -1901,6 +1901,20 @@ async function buscarExtratoAdiantamentosFuncionario(nomeFuncionario, apenasPago
   const alvoNome = normTexto(nomeReal);
   const itens = [];
 
+  // Adiantamento já migrado pro A Receber: o status vem do documento lá
+  // (baixado pela folha ou pelo caixa; em aberto pode estar "a vencer").
+  const recSnap = await db.collection("contasReceber").where("tipo", "==", "adiantamento").get();
+  const recPorId = new Map(recSnap.docs.map(d => [d.id, d.data()]));
+  const hojeZero = parseDataVencimento(hojeBRServidor()); // meia-noite de hoje (Brasília), em ms
+  const statusDoReceber = id => {
+    const rec = recPorId.get(id);
+    if (!rec) return null;
+    if (rec.status === "baixado") return { status: rec.baixadoPor === "folha" ? "Descontado da folha" : "Quitado no caixa", descontado: true };
+    const venc = parseDataVencimento(rec.vencimento || rec.data);
+    if (venc && venc > hojeZero) return { status: `Em aberto (vence ${rec.vencimento})`, descontado: false, aVencer: true };
+    return { status: "Em aberto", descontado: false };
+  };
+
   const lancSnap = await db.collection("lancamentos")
     .where("origem", "in", ["ANE->ADIANTAMENTO", "JOAO->ADIANTAMENTO", "ANE->ANTECIPACAO", "JOAO->ANTECIPACAO"])
     .get();
@@ -1909,12 +1923,14 @@ async function buscarExtratoAdiantamentosFuncionario(nomeFuncionario, apenasPago
     const nome = extrairNomeAdiantamento(r.descricao);
     if (!nome || normTexto(nome) !== alvoNome) return;
     const descontado = (r.origem || "").endsWith("ANTECIPACAO");
+    const viaRec = r.contaReceberId ? statusDoReceber(r.contaReceberId) : null;
     itens.push({
       data: r.data || "",
       valor: r.saida || 0,
       origem: "Caixa",
-      status: descontado ? "Descontado da folha" : "Em aberto",
-      descontado
+      status: viaRec ? viaRec.status : (descontado ? "Descontado da folha" : "Em aberto"),
+      descontado: viaRec ? viaRec.descontado : descontado,
+      aVencer: !!(viaRec && viaRec.aVencer)
     });
   });
 
@@ -1925,14 +1941,16 @@ async function buscarExtratoAdiantamentosFuncionario(nomeFuncionario, apenasPago
     if (!nome || normTexto(nome) !== alvoNome) return;
     const baixado = r.status === "baixado";
     const valor = baixado ? (r.valorOriginal !== undefined ? r.valorOriginal : r.valor || 0) : (r.valor || 0);
-    const descontado = baixado && !!r.descontadoDaFolha;
-    const status = !baixado ? "Aguardando pagamento" : (descontado ? "Descontado da folha" : "Em aberto");
+    const viaRec = r.contaReceberId ? statusDoReceber(r.contaReceberId) : null;
+    const descontado = viaRec ? viaRec.descontado : (baixado && !!r.descontadoDaFolha);
+    const status = viaRec ? viaRec.status : (!baixado ? "Aguardando pagamento" : (descontado ? "Descontado da folha" : "Em aberto"));
     itens.push({
       data: (baixado ? r.dataBaixa : r.data) || r.data || "",
       valor,
       origem: "Contas a Pagar",
       status,
-      descontado
+      descontado,
+      aVencer: !!(viaRec && viaRec.aVencer)
     });
   });
 
@@ -5766,6 +5784,91 @@ exports.avisoPagamentoAdiantamento = onDocumentUpdated(
     logger.info("[avisoPagamentoAdiantamento] aviso enviado", { nome, valorPago });
   }
 );
+
+// ── Adiantamento → Contas a Receber (pedido do João, 2026-12-05) ──────────
+// Todo adiantamento de salário pago (conta a pagar "Adiantamento: ..."
+// baixada, ou lançamento direto no Caixa com origem *->ADIANTAMENTO) vira
+// um documento individual em contasReceber (tipo "adiantamento"), com
+// vencimento = data do pagamento (só o PIN 2248 altera, em A Receber). A
+// Folha passa a descontar só os documentos em aberto JÁ VENCIDOS e, ao pagar
+// a folha, baixa cada um (baixadoPor "folha"); também dá pra baixar direto
+// no Caixa como entrada (BAIXA CTAS A RECEBER). O documento de origem ganha
+// contaReceberId e a partir daí não é mais somado direto pela Folha — a
+// fonte de verdade do saldo em aberto é o contasReceber.
+function hojeBRServidor() {
+  const d = new Date(new Date().toLocaleString("en-US", { timeZone: "America/Sao_Paulo" }));
+  return `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}/${d.getFullYear()}`;
+}
+
+async function criarReceberDeAdiantamento(fonteRef, dados) {
+  await db.runTransaction(async tx => {
+    const fonte = await tx.get(fonteRef);
+    if (!fonte.exists || fonte.data().contaReceberId) return;
+    const recRef = db.collection("contasReceber").doc();
+    tx.set(recRef, {
+      tipo: "adiantamento",
+      data: dados.data, vencimento: dados.data,
+      descricao: dados.descricao,
+      valor: Number(dados.valor) || 0,
+      status: "aberto",
+      funcionarioNome: dados.nome,
+      funcionarioId: dados.funcionarioId || null,
+      funcionarioCpf: dados.funcionarioCpf || null,
+      fontePath: fonteRef.path,
+      criadoEm: admin.firestore.FieldValue.serverTimestamp()
+    });
+    tx.update(fonteRef, { contaReceberId: recRef.id });
+  });
+}
+
+// Lançamento deixou de ser adiantamento (ex.: virou diária) → remove o
+// documento do A Receber se ele ainda estiver em aberto.
+async function desfazerReceberDeAdiantamento(fonteRef, contaReceberId) {
+  const recRef = db.collection("contasReceber").doc(contaReceberId);
+  await db.runTransaction(async tx => {
+    const rec = await tx.get(recRef);
+    if (rec.exists && rec.data().status === "baixado") return; // já quitado: não mexe
+    if (rec.exists) tx.delete(recRef);
+    tx.update(fonteRef, { contaReceberId: admin.firestore.FieldValue.delete() });
+  });
+}
+
+exports.adiantamentoContaPagarParaReceber = onDocumentWritten("contasPagar/{contaId}", async (event) => {
+  const depois = event.data.after.exists ? event.data.after.data() : null;
+  if (!depois) return;
+  const nome = extrairNomeAdiantamento(depois.descricao);
+  if (depois.contaReceberId) {
+    if (!nome) await desfazerReceberDeAdiantamento(event.data.after.ref, depois.contaReceberId);
+    return;
+  }
+  if (!nome || depois.status !== "baixado" || depois.descontadoDaFolha) return;
+  const valor = depois.valorOriginal !== undefined ? depois.valorOriginal : depois.valor;
+  if (!(Number(valor) > 0)) return;
+  await criarReceberDeAdiantamento(event.data.after.ref, {
+    data: depois.dataBaixa || depois.data || hojeBRServidor(),
+    descricao: depois.descricao, valor, nome,
+    funcionarioId: depois.funcionarioId, funcionarioCpf: depois.funcionarioCpf
+  });
+});
+
+exports.adiantamentoCaixaParaReceber = onDocumentWritten("lancamentos/{lancId}", async (event) => {
+  const depois = event.data.after.exists ? event.data.after.data() : null;
+  if (!depois) return;
+  const ehAdiant = depois.origem === "ANE->ADIANTAMENTO" || depois.origem === "JOAO->ADIANTAMENTO";
+  const nome = ehAdiant ? extrairNomeAdiantamento(depois.descricao) : null;
+  if (depois.contaReceberId) {
+    // ANTECIPACAO = já descontado na folha antiga; só desfaz se deixou de ser adiantamento de vez.
+    const continua = nome || (depois.origem || "").endsWith("ANTECIPACAO");
+    if (!continua) await desfazerReceberDeAdiantamento(event.data.after.ref, depois.contaReceberId);
+    return;
+  }
+  if (!nome || !(Number(depois.saida) > 0)) return;
+  await criarReceberDeAdiantamento(event.data.after.ref, {
+    data: depois.data || hojeBRServidor(),
+    descricao: depois.descricao, valor: depois.saida, nome,
+    funcionarioId: depois.funcionarioId, funcionarioCpf: depois.funcionarioCpf
+  });
+});
 
 // Toda segunda de manhã cedo, o "Total geral disponível" pra adiantamentos
 // (Configurações → Adiantamentos) volta sozinho pro valor-base de R$ 100 —

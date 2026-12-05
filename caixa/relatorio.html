@@ -1821,7 +1821,7 @@
   }
 
   // _ultimaFolha: undefined = ainda carregando, null = sem folha aberta, objeto = dados da folha
-  let _ultimaFolha = undefined, _diariasSnap = null, _adiantSnap = null;
+  let _ultimaFolha = undefined, _diariasSnap = null, _adiantSnap = null, _receberAdiantSnap = null;
 
   // Extrai o nome de "Adiantamento: {nome} — ..." OU "Adiantamento {nome}"
   // (o ":" às vezes é digitado à mão sem ele em lançamentos manuais de
@@ -1842,9 +1842,32 @@
   function somarAdiantamentosCaixa(lancamentosDocs, adiantLista) {
     lancamentosDocs.forEach(d => {
       const r = d.data();
+      if (r.contaReceberId) return; // já virou documento no A Receber (somarAdiantamentosReceber)
       const nome = extrairNomeAdiantamento(r.descricao);
       if (!nome) return;
       adiantLista.push({ nome, valor: r.saida || 0, cpf: r.funcionarioCpf || '', data: r.data || '', origem: 'Caixa', ref: d.ref });
+    });
+  }
+
+  // Adiantamentos como documentos individuais no A Receber (pedido do João,
+  // 2026-12-05 — criados pelo servidor quando o adiantamento é pago). Só
+  // entram na folha os EM ABERTO JÁ VENCIDOS (vencimento <= hoje); o
+  // vencimento só é alterado pelo PIN 2248 em A Receber. Ao pagar a folha,
+  // cada um descontado é baixado (baixadoPor 'folha').
+  function adiantVencido(c) {
+    const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(c.vencimento || c.data || '');
+    if (!m) return true;
+    const venc = new Date(+m[3], +m[2] - 1, +m[1]);
+    const hoje = new Date(); hoje.setHours(0, 0, 0, 0);
+    return venc <= hoje;
+  }
+  function somarAdiantamentosReceber(receberDocs, adiantLista) {
+    (receberDocs || []).forEach(d => {
+      const c = d.data();
+      if (c.tipo !== 'adiantamento' || c.status === 'baixado' || !adiantVencido(c)) return;
+      const nome = c.funcionarioNome || extrairNomeAdiantamento(c.descricao);
+      if (!nome || !(c.valor > 0)) return;
+      adiantLista.push({ nome, valor: c.valor, cpf: c.funcionarioCpf || '', data: c.data || '', origem: 'A Receber', ref: d.ref });
     });
   }
 
@@ -1855,7 +1878,7 @@
   function somarAdiantamentosContasPagar(contasPagarDocs, adiantLista) {
     contasPagarDocs.forEach(d => {
       const r = d.data();
-      if (r.status !== 'baixado' || r.descontadoDaFolha) return;
+      if (r.status !== 'baixado' || r.descontadoDaFolha || r.contaReceberId) return;
       const nome = extrairNomeAdiantamento(r.descricao);
       if (!nome) return;
       const valor = r.valorOriginal !== undefined ? r.valorOriginal : r.valor;
@@ -2138,6 +2161,7 @@
     const adiantLista = [];
     if (_adiantSnap) somarAdiantamentosCaixa(_adiantSnap.docs, adiantLista);
     if (_contasPagarSnap) somarAdiantamentosContasPagar(_contasPagarSnap.docs, adiantLista);
+    if (_receberAdiantSnap) somarAdiantamentosReceber(_receberAdiantSnap.docs, adiantLista);
 
     const descontosMap = montarDescontosMap();
 
@@ -2237,6 +2261,7 @@
 
   db.collection('diarias').onSnapshot(snap => { _diariasSnap = snap; renderPrevisaoFolha(); });
   db.collection('lancamentos').where('origem','in',['ANE->ADIANTAMENTO','JOAO->ADIANTAMENTO']).onSnapshot(snap => { _adiantSnap = snap; renderPrevisaoFolha(); });
+  db.collection('contasReceber').where('tipo','==','adiantamento').onSnapshot(snap => { _receberAdiantSnap = snap; renderPrevisaoFolha(); });
 
   // ── Fechar/Medição ──────────────────────────────────────────────────────
   // Fecha a folha + medição do período: marca os serviços 'em_pagamento' como
@@ -2404,6 +2429,7 @@
     const adiantLista = [];
     if (_adiantSnap) somarAdiantamentosCaixa(_adiantSnap.docs, adiantLista);
     if (_contasPagarSnap) somarAdiantamentosContasPagar(_contasPagarSnap.docs, adiantLista);
+    if (_receberAdiantSnap) somarAdiantamentosReceber(_receberAdiantSnap.docs, adiantLista);
     const descontosMap = montarDescontosMap();
     const cpfPorId = montarCpfPorId(_funcionariosSnap);
 
@@ -2662,7 +2688,7 @@
     btn.textContent = '⏳ Calculando...';
 
     try {
-      const [folhaSnap, locaisSnap, servicosSnap, diariasSnap, adSnap, cpAdSnap, funcSnap, cfgGeralSnap] = await Promise.all([
+      const [folhaSnap, locaisSnap, servicosSnap, diariasSnap, adSnap, cpAdSnap, funcSnap, cfgGeralSnap, recAdSnap] = await Promise.all([
         db.collection('folhas').orderBy('criadoEm', 'desc').limit(1).get(),
         db.collection('locais').get(),
         db.collection('servicos').get(),
@@ -2670,7 +2696,8 @@
         db.collection('lancamentos').where('origem', 'in', ['ANE->ADIANTAMENTO', 'JOAO->ADIANTAMENTO']).get(),
         db.collection('contasPagar').get(),
         db.collection('funcionarios').get(),
-        db.collection('configuracoes').doc('geral').get()
+        db.collection('configuracoes').doc('geral').get(),
+        db.collection('contasReceber').where('tipo', '==', 'adiantamento').get()
       ]);
       const valorPorServicoEnc = (cfgGeralSnap.exists && cfgGeralSnap.data().valorServicoEncarregado != null)
         ? Number(cfgGeralSnap.data().valorServicoEncarregado) : 5;
@@ -2866,6 +2893,7 @@
       const adiantLista = [];
       somarAdiantamentosCaixa(adSnap.docs, adiantLista);
       somarAdiantamentosContasPagar(cpAdSnap.docs, adiantLista);
+      somarAdiantamentosReceber(recAdSnap.docs, adiantLista);
       const descontosMapFechamento = montarDescontosMap(funcSnap, folha);
       const cpfPorId = montarCpfPorId(funcSnap);
 
@@ -3085,6 +3113,14 @@
         if (r.status === 'baixado' && !r.descontadoDaFolha && extrairNomeAdiantamento(r.descricao) && adiantDescontados.has(doc.ref.path)) {
           batch.update(doc.ref, { descontadoDaFolha: true });
         }
+      });
+
+      // Adiantamentos do A Receber descontados nesta folha: baixados como
+      // quitados pela folha (sem entrada no caixa — o valor já saiu do líquido).
+      const hojeBaixaAdiant = fmtDataBR(new Date());
+      recAdSnap.docs.forEach(doc => {
+        if (doc.data().status === 'baixado' || !adiantDescontados.has(doc.ref.path)) return;
+        batch.update(doc.ref, { status: 'baixado', dataBaixa: hojeBaixaAdiant, baixadoPor: 'folha' });
       });
 
       await batch.commit();

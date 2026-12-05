@@ -1,4 +1,4 @@
-const VERSION = "areceber-v8";
+const VERSION = "areceber-v9";
 const ASSETS = [
   "./index.html",
   "./style.css?v=1",

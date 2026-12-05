@@ -2210,24 +2210,38 @@ async function salvarFolha(silencioso = false, completarAjudantes = true) {
 async function buscarAdiantamentosMap() {
   const adiantLista = [];
   try {
-    const [lancSnap, cpSnap] = await Promise.all([
+    const [lancSnap, cpSnap, recSnap] = await Promise.all([
       db.collection('lancamentos').where('origem', 'in', ['ANE->ADIANTAMENTO', 'JOAO->ADIANTAMENTO']).get(),
-      db.collection('contasPagar').get()
+      db.collection('contasPagar').get(),
+      db.collection('contasReceber').where('tipo', '==', 'adiantamento').get()
     ]);
     lancSnap.docs.forEach(d => {
       const r = d.data();
+      if (r.contaReceberId) return; // já virou documento no A Receber (abaixo)
       const nome = extrairNomeAdiantamento(r.descricao);
       if (!nome || !r.saida) return;
       adiantLista.push({ nome, valor: r.saida, data: r.data || '', origem: 'Caixa', cpf: r.funcionarioCpf || '' });
     });
     cpSnap.docs.forEach(d => {
       const r = d.data();
-      if (r.status !== 'baixado' || r.descontadoDaFolha) return;
+      if (r.status !== 'baixado' || r.descontadoDaFolha || r.contaReceberId) return;
       const nome = extrairNomeAdiantamento(r.descricao);
       if (!nome) return;
       const valor = r.valorOriginal !== undefined ? r.valorOriginal : r.valor;
       if (!valor) return;
       adiantLista.push({ nome, valor, data: r.data || '', origem: 'Contas a Pagar', cpf: r.funcionarioCpf || '' });
+    });
+    // Adiantamentos do A Receber (pedido do João, 2026-12-05): só os em
+    // aberto JÁ VENCIDOS entram pra desconto — mesma regra de caixa/relatorio.html.
+    const hojeZero = new Date(); hojeZero.setHours(0, 0, 0, 0);
+    recSnap.docs.forEach(d => {
+      const c = d.data();
+      if (c.status === 'baixado' || !(c.valor > 0)) return;
+      const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(c.vencimento || c.data || '');
+      if (m && new Date(+m[3], +m[2] - 1, +m[1]) > hojeZero) return; // a vencer
+      const nome = c.funcionarioNome || extrairNomeAdiantamento(c.descricao);
+      if (!nome) return;
+      adiantLista.push({ nome, valor: c.valor, data: c.data || '', origem: 'A Receber', cpf: c.funcionarioCpf || '' });
     });
   } catch (e) {}
   return adiantLista;
