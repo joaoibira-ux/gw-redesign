@@ -1949,6 +1949,26 @@
     return buscarAdiantamentoItens(adiantLista, nomeFuncionario, cpfFuncionario).reduce((s, e) => s + e.valor, 0);
   }
 
+  // Líquido negativo conta como 0 (pedido do João, 2026-12-05): o desconto de
+  // adiantamento fica limitado ao que a pessoa tem a receber (bruto - INSS -
+  // passagens), consumindo os adiantamentos do mais antigo pro mais novo. O
+  // que não couber continua em aberto no A Receber pra próxima folha (o
+  // último consumido pode ficar parcial: baixa só a parte usada).
+  function aplicarAdiantamentos(itens, disponivel) {
+    let resta = Math.max(0, Math.round(disponivel * 100) / 100);
+    const usados = [];
+    const chave = s => { const [d, m, a] = (s || '').split('/').map(Number); return (a || 0) * 10000 + (m || 0) * 100 + (d || 0); };
+    itens.slice().sort((a, b) => chave(a.data) - chave(b.data)).forEach(e => {
+      if (resta <= 0) return;
+      const usado = Math.min(e.valor, resta);
+      resta = Math.round((resta - usado) * 100) / 100;
+      usados.push({ entrada: e, usado, sobra: Math.round((e.valor - usado) * 100) / 100 });
+    });
+    const total = usados.reduce((s, u) => s + u.usado, 0);
+    const pendente = itens.reduce((s, e) => s + e.valor, 0) - total;
+    return { usados, total, pendente: Math.round(pendente * 100) / 100 };
+  }
+
   // Um Ajudante pode ser remunerado por Produção, por Diária, ou pelos dois
   // ao mesmo tempo (dois checkboxes independentes em Funcionários) — por
   // isso os dois cálculos entram separadamente, cada um só quando o
@@ -2165,7 +2185,7 @@
 
     const descontosMap = montarDescontosMap();
 
-    let totalBruto = 0, totalInss = 0, totalPassagens = 0, totalAdiant = 0;
+    let totalBruto = 0, totalInss = 0, totalPassagens = 0, totalAdiant = 0, totalLiqPrev = 0;
     const cpfPorId = montarCpfPorId(_funcionariosSnap);
     const linhas = grupos.map(g => {
       const temProd = !g.isEncarregado && funcTemProducao(g.funcionario?.cargo, g.funcionario?.nome, g.funcionario?.id);
@@ -2193,30 +2213,35 @@
         if (diaria) bruto += diaria.total;
       }
       // Mesma regra do fechamento: sem nada a receber, o adiantamento fica pra próxima.
-      const adiant = bruto > 0 ? buscarAdiantamento(adiantLista, g.funcionario.nome, cpfPorId.get(g.funcionario.id)) : 0;
-      return { g, bruto, adiant };
-    }).filter(({ g, bruto, adiant }) => g.isEncarregado || bruto > 0 || adiant > 0)
-      .map(({ g, bruto, adiant }) => {
+      const itensAd = bruto > 0 ? buscarAdiantamentoItens(adiantLista, g.funcionario.nome, cpfPorId.get(g.funcionario.id)) : [];
+      const adiantBruto = itensAd.reduce((s, e) => s + e.valor, 0);
+      return { g, bruto, itensAd, adiantBruto };
+    }).filter(({ g, bruto, adiantBruto }) => g.isEncarregado || bruto > 0 || adiantBruto > 0)
+      .map(({ g, bruto, itensAd }) => {
         const desc = descontosMap.get(g.funcionario.id) ?? descontosMap.get(normNome(g.funcionario.nome)) ?? { inss: 0, passagens: 0 };
         const inss = desc.inss;
         const passagens = desc.passagens;
-        const liq = bruto - inss - passagens - adiant;
+        // Adiantamento limitado ao que sobra; o resto fica pra próxima folha.
+        const ap = aplicarAdiantamentos(itensAd, bruto - inss - passagens);
+        const adiant = ap.total;
+        const liq = Math.max(0, bruto - inss - passagens - adiant);
         totalBruto     += bruto;
         totalInss      += inss;
         totalPassagens += passagens;
         totalAdiant    += adiant;
+        totalLiqPrev   += liq;
         return `
           <div class="prev-linha prev-cols${g.isEncarregado ? ' prev-enc' : ''}">
             <div class="prev-nome">${escHtml(g.funcionario.nome)} <span class="prev-cargo">${escHtml(g.funcionario.cargo||'')}</span></div>
             <div class="prev-valor">${fmt(bruto)}</div>
             <div class="prev-adiant">${inss > 0 ? '- '+fmt(inss) : '—'}</div>
             <div class="prev-adiant">${passagens > 0 ? '- '+fmt(passagens) : '—'}</div>
-            <div class="prev-adiant">${adiant > 0 ? '- '+fmt(adiant) : '—'}</div>
+            <div class="prev-adiant">${adiant > 0 ? '- '+fmt(adiant) : '—'}${ap.pendente > 0 ? `<div style="font-size:0.7rem;font-weight:600;color:#8d6e63">fica ${fmt(ap.pendente)}</div>` : ''}</div>
             <div class="prev-liq">${fmt(liq)}</div>
           </div>`;
       }).join('');
 
-    const totalLiq = totalBruto - totalInss - totalPassagens - totalAdiant;
+    const totalLiq = totalLiqPrev; // soma dos líquidos, negativos contando como 0
     el.innerHTML = `
       <div class="previsao-card">
         <div class="prev-titulo">
@@ -2433,7 +2458,7 @@
     const descontosMap = montarDescontosMap();
     const cpfPorId = montarCpfPorId(_funcionariosSnap);
 
-    let totalBruto = 0, totalInss = 0, totalPassagens = 0, totalAdiant = 0;
+    let totalLiq = 0;
     grupos.forEach(g => {
       const temProd = !g.isEncarregado && funcTemProducao(g.funcionario?.cargo, g.funcionario?.nome, g.funcionario?.id);
       const temDia  = !g.isEncarregado && funcTemDiaria(g.funcionario?.cargo, g.funcionario?.nome, g.funcionario?.id);
@@ -2456,12 +2481,11 @@
         if (diaria) bruto += diaria.total;
       }
       const desc = descontosMap.get(g.funcionario?.id) ?? descontosMap.get(normNome(g.funcionario?.nome)) ?? { inss: 0, passagens: 0 };
-      totalBruto     += bruto;
-      totalInss      += desc.inss;
-      totalPassagens += desc.passagens;
-      if (bruto > 0) totalAdiant += buscarAdiantamento(adiantLista, g.funcionario?.nome, cpfPorId.get(g.funcionario?.id));
+      const itensAd = bruto > 0 ? buscarAdiantamentoItens(adiantLista, g.funcionario?.nome, cpfPorId.get(g.funcionario?.id)) : [];
+      const adiant = aplicarAdiantamentos(itensAd, bruto - desc.inss - desc.passagens).total;
+      totalLiq += Math.max(0, bruto - desc.inss - desc.passagens - adiant); // negativo conta como 0
     });
-    return totalBruto - totalInss - totalPassagens - totalAdiant;
+    return totalLiq;
   }
 
   // "passagens" = valor por dia útil (ver renderPrevisaoPassagens) — mesmo
@@ -2923,7 +2947,9 @@
       };
       const chaveDiaMes = localId => { const [d, m] = String(localId || '').replace(' ½', '').trim().split('/').map(Number); return (m || 0) * 100 + (d || 0); };
 
-      const adiantDescontados = new Set(); // paths dos docs de adiantamento abatidos nesta folha
+      const adiantDescontados = new Set(); // paths dos docs de adiantamento abatidos inteiros nesta folha
+      const adiantParcial = new Map();     // path -> { usado, sobra } (abatido só em parte)
+      let totalLiquidoFechamento = 0;
       grupos.forEach(g => {
         const temProd = !g.isEncarregado && funcTemProducaoLocal(g.funcionario?.cargo, g.funcionario?.nome, g.funcionario?.id);
         const temDia  = !g.isEncarregado && funcTemDiariaLocal(g.funcionario?.cargo, g.funcionario?.nome, g.funcionario?.id);
@@ -2968,33 +2994,46 @@
         // folha, R$ 0 a receber) e marcou como "descontado" R$ 1.750 de
         // adiantamentos de quem nem estava na folha. Esses agora ficam em
         // aberto pra próxima.
+        // Desconto de adiantamento limitado ao que a pessoa tem a receber
+        // (líquido negativo conta como 0 — pedido do João, 2026-12-05). O que
+        // não couber fica em aberto; o último usado pode ficar parcial
+        // (adiantParcial: baixa só a parte usada, o resto continua no A Receber).
         const itensAdiant = bruto > 0 ? buscarAdiantamentoItens(adiantLista, g.funcionario.nome, cpfPorId.get(g.funcionario.id)) : [];
-        itensAdiant.forEach(a => { if (a.ref) adiantDescontados.add(a.ref.path); });
-        const adiantPessoa = itensAdiant.reduce((t, a) => t + a.valor, 0);
+        const apl = aplicarAdiantamentos(itensAdiant, bruto - descFechamento.inss - descFechamento.passagens);
+        apl.usados.forEach(u => {
+          if (!u.entrada.ref) return;
+          if (u.sobra > 0) adiantParcial.set(u.entrada.ref.path, { usado: u.usado, sobra: u.sobra });
+          else adiantDescontados.add(u.entrada.ref.path);
+        });
+        const adiantPessoa = apl.total;
+        const liquidoPessoa = Math.max(0, bruto - descFechamento.inss - descFechamento.passagens - adiantPessoa);
         totalBruto     += bruto;
         totalInssFechamento      += descFechamento.inss;
         totalPassagensFechamento += descFechamento.passagens;
         totalAdiant += adiantPessoa;
+        totalLiquidoFechamento += liquidoPessoa;
 
         if (bruto > 0) {
           const descontos = [];
           if (descFechamento.inss > 0)      descontos.push({ label: 'INSS',        valor: descFechamento.inss });
           if (descFechamento.passagens > 0) descontos.push({ label: 'Passagens',   valor: descFechamento.passagens });
-          buscarAdiantamentoItens(adiantLista, g.funcionario.nome, cpfPorId.get(g.funcionario.id))
-            .slice()
-            .sort((a, b) => chaveDataBR(a.data) - chaveDataBR(b.data))
-            .forEach(a => descontos.push({ label: 'Adiantamento', meta: [a.data, a.origem].filter(Boolean).join(' · '), valor: a.valor }));
+          apl.usados.forEach(u => descontos.push({
+            label: 'Adiantamento',
+            meta: [u.entrada.data, u.entrada.origem, u.sobra > 0 ? `parcial, resta ${fmt(u.sobra)}` : ''].filter(Boolean).join(' · '),
+            valor: u.usado
+          }));
+          if (apl.pendente > 0) descontos.push({ label: 'Adiantamento pra próxima folha (não descontado)', meta: `R$ ${fmt(apl.pendente)}`, valor: 0 });
           recibosParaTelegram.push({
             nome: g.funcionario.nome,
             cargo: g.funcionario.cargo || '',
             data: fmtDataBR(new Date()),
             proventos,
             descontos,
-            liquido: bruto - descFechamento.inss - descFechamento.passagens - adiantPessoa
+            liquido: liquidoPessoa
           });
         }
       });
-      const totalFolha = totalBruto - totalInssFechamento - totalPassagensFechamento - totalAdiant;
+      const totalFolha = totalLiquidoFechamento; // soma dos líquidos, negativos contando como 0
 
       // Relatório itemizado (Local · Serviço · Valor por pessoa) — pedido do
       // João (2026-09-18): mandar pro Telegram, ao fechar, quais serviços do
@@ -3119,8 +3158,18 @@
       // quitados pela folha (sem entrada no caixa — o valor já saiu do líquido).
       const hojeBaixaAdiant = fmtDataBR(new Date());
       recAdSnap.docs.forEach(doc => {
-        if (doc.data().status === 'baixado' || !adiantDescontados.has(doc.ref.path)) return;
-        batch.update(doc.ref, { status: 'baixado', dataBaixa: hojeBaixaAdiant, baixadoPor: 'folha' });
+        if (doc.data().status === 'baixado') return;
+        if (adiantDescontados.has(doc.ref.path)) {
+          batch.update(doc.ref, { status: 'baixado', dataBaixa: hojeBaixaAdiant, baixadoPor: 'folha' });
+        } else if (adiantParcial.has(doc.ref.path)) {
+          // Descontado só em parte: o documento continua em aberto com o saldo.
+          const { usado, sobra } = adiantParcial.get(doc.ref.path);
+          batch.update(doc.ref, {
+            valor: sobra,
+            valorOriginal: doc.data().valorOriginal ?? doc.data().valor,
+            descontosParciais: firebase.firestore.FieldValue.arrayUnion({ data: hojeBaixaAdiant, valor: usado })
+          });
+        }
       });
 
       await batch.commit();

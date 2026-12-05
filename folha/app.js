@@ -2435,9 +2435,33 @@ function mostrarComprovante(gruposData, encData, valorEnc, nServ, totalGeral, pa
 
   const hoje = new Date().toLocaleDateString('pt-BR');
 
-  let totalDeducoes = 0;
+  let totalDeducoes = 0, totalLiquidoSoma = 0;
   const detalhes = []; // um item por pessoa — corpo mostrado no clique (abrirDetalheComprovante)
 
+  // Líquido negativo conta como 0 (pedido do João, 2026-12-05): desconta
+  // adiantamento só até o que a pessoa tem a receber, do mais antigo pro
+  // mais novo; o resto fica pra próxima folha (mesma regra do fechamento em
+  // caixa/relatorio.html, que é quem baixa/parcializa no A Receber).
+  const aplicarAdiantFolha = (func, disponivel) => {
+    let resta = Math.max(0, Math.round(disponivel * 100) / 100);
+    const usados = [];
+    let pendente = 0;
+    adiantItensOrdenados(func).forEach(it => {
+      const usado = Math.min(it.valor, resta);
+      resta = Math.round((resta - usado) * 100) / 100;
+      if (usado > 0) usados.push({ ...it, usado, sobra: Math.round((it.valor - usado) * 100) / 100 });
+      pendente += it.valor - usado;
+    });
+    return { usados, total: usados.reduce((a, u) => a + u.usado, 0), pendente: Math.round(pendente * 100) / 100 };
+  };
+  const descontosAdiant = apl => {
+    const out = apl.usados.map(u => ({
+      label: 'Adiantamento', valor: u.usado,
+      meta: [u.data, u.origem, u.sobra > 0 ? `parcial, resta ${fmtMoeda(u.sobra)}` : ''].filter(Boolean).join(' · ')
+    }));
+    if (apl.pendente > 0) out.push({ label: 'Adiantamento pra próxima folha (não descontado)', valor: 0, meta: fmtMoeda(apl.pendente) });
+    return out;
+  };
   const adiantItensOrdenados = func => {
     const { itens } = buscarAdiantamentoDoFuncionario(adiantLista, func);
     if (!itens.length) return [];
@@ -2508,19 +2532,14 @@ function mostrarComprovante(gruposData, encData, valorEnc, nServ, totalGeral, pa
     const quinzena  = (encData.salario || 0) / 2;
     const valorPorServicoEnc = _cfgGeral.valorServicoEncarregado ?? 5;
     const bonus     = valorPorServicoEnc * nServ;
-    const adiantEnc = adiantTotal(adiantLista, encData);
     const { inss: inssEnc, passagens: passagensEnc } = calcularDescontosFixos(encData);
-    const totalDeducEnc = adiantEnc + inssEnc + passagensEnc;
-    const liquidoEnc = valorEnc - totalDeducEnc;
-    totalDeducoes += totalDeducEnc;
-    const subtotalEnc = totalDeducEnc > 0 ? liquidoEnc : valorEnc;
+    const aplEnc = aplicarAdiantFolha(encData, valorEnc - inssEnc - passagensEnc);
+    const subtotalEnc = Math.max(0, valorEnc - inssEnc - passagensEnc - aplEnc.total);
+    totalLiquidoSoma += subtotalEnc;
     const descontosEnc = [];
     if (inssEnc > 0) descontosEnc.push({ label: 'INSS', valor: inssEnc });
     if (passagensEnc > 0) descontosEnc.push({ label: 'Passagens', valor: passagensEnc });
-    adiantItensOrdenados(encData).forEach(it => descontosEnc.push({
-      label: 'Adiantamento', valor: it.valor,
-      meta: [it.data, it.origem].filter(Boolean).join(' · ')
-    }));
+    descontosAdiant(aplEnc).forEach(d => descontosEnc.push(d));
     const proventosEnc = [
       { label: 'Quinzena 50%', valor: quinzena },
       { label: `${nServ} serviço${nServ !== 1 ? 's' : ''} × ${fmtMoeda(valorPorServicoEnc)}`, valor: bonus }
@@ -2539,11 +2558,8 @@ function mostrarComprovante(gruposData, encData, valorEnc, nServ, totalGeral, pa
   }
   const gruposHtml = gruposData.map(g => {
     const sub    = g.itens.reduce((a, e) => a + Number(e.valor), 0);
-    const adiant = adiantTotal(adiantLista, g.funcionario);
     const { inss, passagens } = calcularDescontosFixos(g.funcionario);
-    const totalDeduc = adiant + inss + passagens;
-    const liquido = sub - totalDeduc;
-    totalDeducoes += totalDeduc;
+    const apl = aplicarAdiantFolha(g.funcionario, sub - inss - passagens);
     // Ordena por data: produção primeiro (ordem original), diária depois
     // em ordem cronológica (localId 'dd/mm') — pedido do João, 2026-10-02.
     const chaveDiaMesRecibo = localId => { const [d, m] = String(localId || '').replace(' ½', '').trim().split('/').map(Number); return (m || 0) * 100 + (d || 0); };
@@ -2564,11 +2580,9 @@ function mostrarComprovante(gruposData, encData, valorEnc, nServ, totalGeral, pa
     const descontosPessoa = [];
     if (inss > 0) descontosPessoa.push({ label: 'INSS', valor: inss });
     if (passagens > 0) descontosPessoa.push({ label: 'Passagens', valor: passagens });
-    adiantItensOrdenados(g.funcionario).forEach(it => descontosPessoa.push({
-      label: 'Adiantamento', valor: it.valor,
-      meta: [it.data, it.origem].filter(Boolean).join(' · ')
-    }));
-    const subtotalPessoa = totalDeduc > 0 ? liquido : sub;
+    descontosAdiant(apl).forEach(d => descontosPessoa.push(d));
+    const subtotalPessoa = Math.max(0, sub - inss - passagens - apl.total);
+    totalLiquidoSoma += subtotalPessoa;
     const totalHoras = g.itens.reduce((a, e) => a + (Number(e.horas) || 0), 0);
     const idx = detalhes.length;
     detalhes.push({
@@ -2585,14 +2599,15 @@ function mostrarComprovante(gruposData, encData, valorEnc, nServ, totalGeral, pa
 
   window._cpDetalhes = detalhes;
 
-  const totalLiquido = totalGeral - totalDeducoes;
+  const totalLiquido = totalLiquidoSoma; // negativos contam como 0
 
   // Ajusta pagamentos para tela de sucesso (desconta adiantamento + INSS + passagens por funcionário)
   const pagamentosAjustados = pagamentos.map(p => {
     const { inss, passagens } = calcularDescontosFixos(p);
+    const aplP = aplicarAdiantFolha(p, p.valor - inss - passagens);
     return {
       ...p,
-      valor: p.valor - adiantTotal(adiantLista, p) - inss - passagens
+      valor: Math.max(0, p.valor - inss - passagens - aplP.total)
     };
   });
 
