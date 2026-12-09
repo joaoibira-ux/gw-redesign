@@ -2216,7 +2216,7 @@
         const inss = desc.inss;
         const passagens = desc.passagens;
         const adiant = itensAd.reduce((s, e) => s + e.valor, 0);
-        const liq = bruto - inss - passagens - adiant; // mostra negativo
+        const liq = Math.round((bruto - inss - passagens - adiant) * 100) / 100; // mostra negativo; centavos (INSS 180,525 etc.)
         const vaiProCR = saldoNegativoAdiant(liq, adiant);
         totalBruto     += bruto;
         totalInss      += inss;
@@ -2476,7 +2476,7 @@
       const desc = descontosMap.get(g.funcionario?.id) ?? descontosMap.get(normNome(g.funcionario?.nome)) ?? { inss: 0, passagens: 0 };
       const itensAd = bruto > 0 ? buscarAdiantamentoItens(adiantLista, g.funcionario?.nome, cpfPorId.get(g.funcionario?.id)) : [];
       const adiant = itensAd.reduce((s, e) => s + e.valor, 0);
-      totalLiq += Math.max(0, bruto - desc.inss - desc.passagens - adiant); // negativo conta como 0
+      totalLiq += Math.max(0, Math.round((bruto - desc.inss - desc.passagens - adiant) * 100) / 100); // negativo conta como 0
     });
     return totalLiq;
   }
@@ -2994,7 +2994,7 @@
         const itensAdiant = bruto > 0 ? buscarAdiantamentoItens(adiantLista, g.funcionario.nome, cpfPorId.get(g.funcionario.id)) : [];
         itensAdiant.forEach(a => { if (a.ref) adiantDescontados.add(a.ref.path); });
         const adiantPessoa = itensAdiant.reduce((t, a) => t + a.valor, 0);
-        const liquidoPessoa = bruto - descFechamento.inss - descFechamento.passagens - adiantPessoa;
+        const liquidoPessoa = Math.round((bruto - descFechamento.inss - descFechamento.passagens - adiantPessoa) * 100) / 100;
         const vaiProCR = saldoNegativoAdiant(liquidoPessoa, adiantPessoa);
         if (vaiProCR > 0) saldosNegativos.push({ funcionario: g.funcionario, cpf: cpfPorId.get(g.funcionario.id) || null, valor: vaiProCR });
         totalBruto     += bruto;

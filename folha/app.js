@@ -2526,7 +2526,7 @@ function mostrarComprovante(gruposData, encData, valorEnc, nServ, totalGeral, pa
     const bonus     = valorPorServicoEnc * nServ;
     const { inss: inssEnc, passagens: passagensEnc } = calcularDescontosFixos(encData);
     const adiantEnc = adiantItensOrdenados(encData).reduce((a, it) => a + it.valor, 0);
-    const subtotalEnc = valorEnc - inssEnc - passagensEnc - adiantEnc; // pode ser negativo
+    const subtotalEnc = Math.round((valorEnc - inssEnc - passagensEnc - adiantEnc) * 100) / 100; // pode ser negativo
     totalLiquidoSoma += Math.max(0, subtotalEnc);
     const descontosEnc = [];
     if (inssEnc > 0) descontosEnc.push({ label: 'INSS', valor: inssEnc });
@@ -2572,7 +2572,7 @@ function mostrarComprovante(gruposData, encData, valorEnc, nServ, totalGeral, pa
     const descontosPessoa = [];
     if (inss > 0) descontosPessoa.push({ label: 'INSS', valor: inss });
     if (passagens > 0) descontosPessoa.push({ label: 'Passagens', valor: passagens });
-    const subtotalPessoa = sub - inss - passagens - adiantPessoa; // pode ser negativo
+    const subtotalPessoa = Math.round((sub - inss - passagens - adiantPessoa) * 100) / 100; // pode ser negativo
     descontosAdiant(g.funcionario, subtotalPessoa).out.forEach(d => descontosPessoa.push(d));
     totalLiquidoSoma += Math.max(0, subtotalPessoa); // negativo conta como 0 no total
     const totalHoras = g.itens.reduce((a, e) => a + (Number(e.horas) || 0), 0);
