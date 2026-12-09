@@ -4834,17 +4834,33 @@ exports.protegerDiariasFechadas = onDocumentWritten("diarias/{funcionarioId}", a
   if (!depois.exists) return; // documento foi deletado, nada a corrigir
 
   const pagasSnap = await db.collection("folhas").where("status", "==", "paga").get();
-  let ultimoPagamento = null;
+  let ultimoPagamento = null, ultimaPaga = null;
   pagasSnap.docs.forEach(doc => {
     const dt = doc.data().pagaEm;
     if (!dt) return;
     const dtPagamento = dt.toDate();
-    if (!ultimoPagamento || dtPagamento > ultimoPagamento) ultimoPagamento = dtPagamento;
+    if (!ultimoPagamento || dtPagamento > ultimoPagamento) { ultimoPagamento = dtPagamento; ultimaPaga = doc.data(); }
   });
   if (!ultimoPagamento) return;
 
   const minutosDesdeOPagamento = (new Date() - ultimoPagamento) / 60000;
   if (minutosDesdeOPagamento >= 0 && minutosDesdeOPagamento <= 10) {
+    // Achado real, 2026-12-09: o fechamento regrava cada diária só com os
+    // dias DEPOIS do período pago (quinzena seguinte) — este trigger apagava
+    // essa regravação também, sumindo com os dias de dezembro (Eduardo,
+    // Anderson). Só apaga se tiver algum dia dentro do período já pago.
+    process.env.TZ = "America/Sao_Paulo";
+    const fim = fimPeriodoFolhaPagaFn(ultimaPaga);
+    if (fim) {
+      const temDiaPago = (depois.data().dias || []).some(d => {
+        const m = /^(\d{1,2})\/(\d{1,2})/.exec(String(d.localId || ""));
+        if (!m) return true;
+        let ano = fim.getFullYear();
+        if (+m[2] - 1 < fim.getMonth() - 6) ano += 1; // virada de ano
+        return new Date(ano, +m[2] - 1, +m[1]) <= fim;
+      });
+      if (!temDiaPago) return;
+    }
     await depois.ref.delete();
   }
 });

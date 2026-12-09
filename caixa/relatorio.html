@@ -1979,7 +1979,16 @@
     const alvo = normNome(nome);
     return _funcionariosSnap.docs.find(d => normNome(d.data().nome) === alvo) || null;
   }
+  // Cargo ATUAL do cadastro prevalece sobre o gravado na diária/folha
+  // (achado real, 2026-12-09: Anderson Epifanio virou Pintor no cadastro,
+  // mas a diária/folha ainda diziam "Ajudante" + porDiaria=false — ele saiu
+  // da folha inteira: diárias não pagas e vales não descontados).
+  function _cargoAtual(cargo, nome, id) {
+    const f = _achaFuncCad(id, nome);
+    return (f && f.data().cargo) || cargo || '';
+  }
   function funcTemProducao(cargo, nome, id) {
+    cargo = _cargoAtual(cargo, nome, id);
     const cargoUp = (cargo || '').toUpperCase();
     if (['PINTOR', 'RASPADOR'].includes(cargoUp)) return true;
     const f = _achaFuncCad(id, nome);
@@ -1990,6 +1999,7 @@
   // como porProducao (ex: Leonardo Ferreira) passa a ser tratado também
   // como diária sem nunca ter sido configurado assim.
   function funcTemDiaria(cargo, nome, id) {
+    cargo = _cargoAtual(cargo, nome, id);
     const cargoUp = (cargo || '').toUpperCase();
     if (['PINTOR', 'RASPADOR'].includes(cargoUp)) return true; // sempre puderam ter diária junto da produção
     const isAjud = (cargo || '').toLowerCase().includes('ajudante');
@@ -2795,12 +2805,18 @@
           return dados.porDiaria !== undefined ? dados.porDiaria === false : !!dados.porProducao;
         }).map(d => d.id)
       );
+      // Cargo atual do cadastro prevalece (ver _cargoAtual).
+      const cargoPorId = new Map(funcSnap.docs.map(d => [d.id, d.data().cargo || '']));
+      const cargoPorNome = new Map(funcSnap.docs.map(d => [normNome(d.data().nome), d.data().cargo || '']));
+      const cargoAtualLocal = (cargo, nome, id) => (id && cargoPorId.get(id)) || cargoPorNome.get(normNome(nome)) || cargo || '';
       function funcTemProducaoLocal(cargo, nome, id) {
+        cargo = cargoAtualLocal(cargo, nome, id);
         const cargoUp = (cargo || '').toUpperCase();
         if (['PINTOR', 'RASPADOR'].includes(cargoUp)) return true;
         return (id && porProducaoIds.has(id)) || porProducaoSet.has(normNome(nome));
       }
       function funcTemDiariaLocal(cargo, nome, id) {
+        cargo = cargoAtualLocal(cargo, nome, id);
         const cargoUp = (cargo || '').toUpperCase();
         if (['PINTOR', 'RASPADOR'].includes(cargoUp)) return true; // sempre puderam ter diária junto da produção
         if (!(cargo || '').toLowerCase().includes('ajudante')) return false;
