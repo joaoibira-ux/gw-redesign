@@ -696,6 +696,20 @@ document.getElementById("f-origem").addEventListener("change", function() {
   }
 });
 
+// Pedido do João, 2026-12-09 ("não tá abrindo a janela do CP pra mim"):
+// o select só dispara "change" quando o valor MUDA — com a origem de baixa
+// já escolhida (ex: trocar a conta, ou o celular não disparar o change),
+// a janela não abria de novo. Tocar na descrição com uma origem de
+// baixa/adiantamento selecionada reabre a janela certa.
+document.getElementById("f-origem").addEventListener("input", function() {
+  this.dispatchEvent(new Event("change"));
+});
+document.getElementById("f-desc").addEventListener("click", function() {
+  const o = document.getElementById("f-origem").value;
+  if (o === "JOAO->BAIXA CTAS A PAGAR" || o === "ANE->BAIXA CTAS A PAGAR") abrirPickerContaPagar();
+  else if (o === "JOAO->BAIXA CTAS A RECEBER" || o === "ANE->BAIXA CTAS A RECEBER") abrirPickerContaReceber();
+});
+
 function abrirPickerFuncionario() {
   const overlay = document.getElementById("picker-overlay");
   const lista   = document.getElementById("picker-lista");
