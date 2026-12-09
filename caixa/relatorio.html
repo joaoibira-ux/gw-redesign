@@ -1997,6 +1997,10 @@
     const f = _achaFuncCad(id, nome);
     if (!f) return true;
     const dados = f.data();
+    // diariaPorHoras (v8.80, Leonardo Ferreira): sem diária automática do
+    // ponto (porDiaria=false), mas a diária por horas lançada à mão na Folha
+    // precisa somar — igual ao pintor. Sem isso o Financeiro divergia da Folha.
+    if (dados.diariaPorHoras === true) return true;
     if (dados.porDiaria !== undefined) return dados.porDiaria !== false;
     return !dados.porProducao;
   }
@@ -2780,12 +2784,14 @@
       const semDiariaSet = new Set(
         funcSnap.docs.filter(d => {
           const dados = d.data();
+          if (dados.diariaPorHoras === true) return false; // diária manual por horas (ver funcTemDiaria)
           return dados.porDiaria !== undefined ? dados.porDiaria === false : !!dados.porProducao;
         }).map(d => normNome(d.data().nome))
       );
       const semDiariaIds = new Set(
         funcSnap.docs.filter(d => {
           const dados = d.data();
+          if (dados.diariaPorHoras === true) return false; // diária manual por horas (ver funcTemDiaria)
           return dados.porDiaria !== undefined ? dados.porDiaria === false : !!dados.porProducao;
         }).map(d => d.id)
       );
