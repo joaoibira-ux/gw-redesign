@@ -1359,7 +1359,14 @@ function selecionarFuncionario(func) {
     return;
   }
 
-  if (ehAjudanteDiaria(func) && ehAjudanteProducao(func)) {
+  // diariaPorHoras (pedido do João, 2026-12-09, Leonardo Ferreira): a
+  // diária funciona exatamente como a do pintor (Leonardo André) — modal
+  // Diária/Produção e calendário por horas × VALOR_HORA_PINTOR. O cadastro
+  // fica com porDiaria=false pra não receber diária automática do ponto.
+  if (func.diariaPorHoras === true || cargo.includes('pintor')) {
+    document.getElementById('modal-tipo-nome').textContent = func.nome;
+    document.getElementById('modal-tipo-pintor').classList.add('ativa');
+  } else if (ehAjudanteDiaria(func) && ehAjudanteProducao(func)) {
     // Ajudante com os dois modos marcados no cadastro — pergunta qual tipo
     // de lançamento é essa entrada, antes de decidir entre diária ou mapa.
     document.getElementById('modal-tipo-nome-ajudante-ambos').textContent = func.nome;
@@ -1375,9 +1382,6 @@ function selecionarFuncionario(func) {
       document.getElementById('modal-tipo-nome-ajudante').textContent = func.nome;
       document.getElementById('modal-tipo-ajudante').classList.add('ativa');
     }
-  } else if (cargo.includes('pintor')) {
-    document.getElementById('modal-tipo-nome').textContent = func.nome;
-    document.getElementById('modal-tipo-pintor').classList.add('ativa');
   } else {
     modoDiariaHoras = false;
     mostrarView('view-mapa');
