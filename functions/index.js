@@ -4069,20 +4069,48 @@ Funcionários cadastrados (a letra é de mão e pode ser difícil): ${nomesCadas
   const resp = await fetch("https://api.anthropic.com/v1/messages", {
     method: "POST",
     headers: { "x-api-key": anthropicApiKey.value(), "anthropic-version": "2023-06-01", "content-type": "application/json" },
+    // Saída estruturada (tool_use forçado) em vez de JSON em texto livre:
+    // achado real, 2026-12-11 — ficha de 9 linhas do Antônio voltou com
+    // JSON quebrado ("Expected ',' or ']'...", truncado em 1500 tokens) e o
+    // bot ficou mudo. O input da ferramenta sempre chega como objeto válido.
     body: JSON.stringify({
-      model: "claude-sonnet-5", max_tokens: 1500,
+      model: "claude-sonnet-5", max_tokens: 8000,
+      tools: [{
+        name: "resultado_ficha",
+        description: "Devolve a leitura da foto no formato pedido.",
+        input_schema: {
+          type: "object",
+          properties: {
+            tipo: { type: "string", enum: ["registro_servico", "outro"] },
+            modelo: { type: "string", enum: ["linhas", "antigo"] },
+            registros: { type: "array", items: { type: "object", properties: {
+              funcionarioNome: { type: "string" }, data: { type: "string" }, condominio: { type: "string" },
+              bloco: { type: "string" }, apartamentos: { type: "array", items: { type: "string" } },
+              servicos: { type: "array", items: { type: "string" } }, textoServico: { type: "string" },
+              observacao: { type: "string" }, rasura: { type: "boolean" }, rasuraDescricao: { type: "string" }
+            } } }
+          },
+          required: ["tipo"]
+        }
+      }],
+      tool_choice: { type: "tool", name: "resultado_ficha" },
       messages: [{ role: "user", content: [
         { type: "image", source: { type: "base64", media_type: mimeType || "image/jpeg", data: imageBase64 } },
-        { type: "text", text: prompt }
+        { type: "text", text: prompt + "\n\nEntregue a resposta chamando a ferramenta resultado_ficha (mesmos campos do JSON acima)." }
       ] }]
     })
   });
   if (!resp.ok) throw new Error(`Claude retornou status ${resp.status} ao ler a ficha de serviço`);
   const data = await resp.json();
-  const texto = (data.content && data.content.find(b => b.type === "text") || {}).text || "";
-  const match = texto.match(/\{[\s\S]*\}/);
-  if (!match) return null;
-  const r = JSON.parse(match[0]);
+  const bloco = (data.content || []).find(b => b.type === "tool_use");
+  let r = bloco && bloco.input;
+  if (!r) { // fallback: JSON em texto
+    const texto = ((data.content || []).find(b => b.type === "text") || {}).text || "";
+    const match = texto.match(/\{[\s\S]*\}/);
+    if (!match) return null;
+    r = JSON.parse(match[0]);
+  }
+  if (data.stop_reason === "max_tokens") throw new Error("leitura da ficha cortada (resposta longa demais)");
   if (r.tipo !== "registro_servico") return null;
   // Só vale o modelo novo, por linhas (pedido do João, 2026-11-28).
   if (r.modelo !== "linhas") return { modeloAntigo: true };
@@ -4447,6 +4475,9 @@ async function passadaPollingWhatsApp(apiKeyValue) {
         await tratarFichaRemetenteRestrito(msg, apiKeyValue, NUMERO_FICHAS_ANTONIO, "Antônio");
       } catch (e) {
         logger.error("[pollingAgenteWhatsApp] erro na ficha do Antônio", { erro: e.message, msgId: msg.key.id });
+        // Nunca ficar mudo (achado real, 2026-12-11): avisa o Antônio e o João.
+        await enviarWhatsAppEvolution("⚠️ Não consegui ler essa ficha agora (erro no sistema). Mande a foto de novo daqui a pouco.", apiKeyValue, [NUMERO_FICHAS_ANTONIO]).catch(() => {});
+        await enviarWhatsAppEvolution(`⚠️ Ficha do Antônio NÃO processada — erro: ${e.message}`, apiKeyValue, [NUMERO_AGENTE_WHATSAPP]).catch(() => {});
       }
       continue;
     }
