@@ -132,7 +132,7 @@ function renderServicosDoLocal(local) {
           data-fiscal="${escHtml((s.fiscal && s.fiscal.nome) || '')}"
           data-nome="${escHtml(s.nome)}"
           data-status="${s.status}"
-          data-executor="${escHtml((s.executor && s.executor.nome) || '')}"
+          data-executor="${escHtml((s.executor && s.executor.nome) || s.concluidoPor || '')}"
           data-funcionario="${escHtml((s.funcionario && s.funcionario.nome) || '')}"
           data-valor="${s.valorPago || ''}"
           data-data="${escHtml(s.dataPagamento || '')}"

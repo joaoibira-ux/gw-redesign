@@ -1,4 +1,4 @@
-const VERSION = "mapa-v43";
+const VERSION = "mapa-v44";
 const ASSETS = [
   "./index.html",
   "./style.css?v=32",
