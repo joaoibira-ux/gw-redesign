@@ -244,6 +244,9 @@
     .btn-ok-oc:disabled { opacity: 0.5; }
     /* Relatório de passagens do funcionário (clique no nome no Mapa de passagens) */
     table.mapa-ponto td.td-nome.pass-clicavel { cursor: pointer; text-decoration: underline dotted #9e9e9e; }
+    .pass-tog { float: right; margin-left: 6px; border: 1px solid #ccc; background: #fff; color: #c62828; border-radius: 4px; font-size: 0.7rem; padding: 0 5px; cursor: pointer; text-decoration: none; }
+    .pass-ocultos { margin-top: 12px; font-size: 0.85rem; color: #555; }
+    .pass-ocultos button { margin: 3px 2px; border: 1px solid #a5d6a7; background: #e8f5e9; color: #1b5e20; border-radius: 12px; padding: 3px 10px; cursor: pointer; font-size: 0.8rem; }
     .rp-cab { font-size: 0.8rem; color: #555; margin-bottom: 10px; line-height: 1.5; }
     .rp-tab { width: 100%; border-collapse: collapse; font-size: 0.82rem; margin: 6px 0 12px; }
     .rp-tab th { text-align: left; font-size: 0.68rem; color: #888; text-transform: uppercase; border-bottom: 1px solid #ddd; padding: 4px 2px; }
@@ -373,7 +376,7 @@
 </div>
 
 <script>
-const VERSAO = '1.22';
+const VERSAO = '1.23';
 let PIN_ATUAL = sessionStorage.getItem('gw_pin') || '';
 const PIN_VALIDO = p => p === '2248' || p === '1176';
 // Sessões de "computador confiável" antigas não guardam o PIN (só o modo) —
@@ -1011,6 +1014,13 @@ function imprimirRelPassagem() {
 }
 document.addEventListener('keydown', e => { if (e.key === 'Escape') fecharRelPassagem(); });
 
+async function alternarMapaPass(id, ocultar) {
+  try {
+    await db.collection('funcionarios').doc(id).update({ ocultoMapaPassagens: ocultar });
+    abrirMapaPassagens();
+  } catch (e) { alert('Erro: ' + (e.message || e)); }
+}
+
 async function abrirMapaPassagens() {
   document.getElementById('tela-pass').style.display = 'flex';
   if (!passPer) passPer = await periodoPassagensAtual();
@@ -1034,9 +1044,13 @@ async function abrirMapaPassagens() {
       db.collection('ocorrencias').where('dataISO', '>=', isoDe(buscaIni)).where('dataISO', '<', isoDe(buscaFim)).get(),
       carregarFeriadosRP()
     ]);
-    const funcs = funcSnap.docs.map(d => ({ id: d.id, ...d.data() }))
+    const todosPass = funcSnap.docs.map(d => ({ id: d.id, ...d.data() }))
       .filter(f => f.ativo !== false && (f.passagem6pct || Number(f.passagens || 0) > 0))
       .sort((a, b) => (a.nome || '').localeCompare(b.nome || '', 'pt-BR'));
+    // Desativar/ativar na lista (pedido do João, 2026-12-15): só tira do
+    // mapa (e dos totais dele) — não mexe no cadastro nem no Caixa.
+    const funcs = todosPass.filter(f => f.ocultoMapaPassagens !== true);
+    const ocultos = todosPass.filter(f => f.ocultoMapaPassagens === true);
 
     const reg = new Map(); // funcId|iso -> { e, s }
     pontosSnap.docs.forEach(doc => {
@@ -1117,7 +1131,7 @@ async function abrirMapaPassagens() {
         }
         return ehUtil(d) ? '<td><span class="mp-ok">✓</span></td>' : '<td></td>';
       }).join('');
-      return `<tr><td class="td-nome pass-clicavel" onclick="abrirRelPassagem('${f.id}')">${esc(f.nome || '')}<br><small style="font-weight:400;color:#888">${fmtR(vd)}/dia${f.passagem6pct ? ' (6%)' : ''}${semDesc ? ' · sem desconto' : ''}</small></td>`
+      return `<tr><td class="td-nome pass-clicavel" onclick="abrirRelPassagem('${f.id}')"><button class="pass-tog" title="Desativar da lista" onclick="event.stopPropagation();alternarMapaPass('${f.id}',true)">✕</button>${esc(f.nome || '')}<br><small style="font-weight:400;color:#888">${fmtR(vd)}/dia${f.passagem6pct ? ' (6%)' : ''}${semDesc ? ' · sem desconto' : ''}</small></td>`
         + `<td class="pv pv-tot">${fmtR(total)}</td><td class="pv pv-desc">${desc > 0 ? '-' + fmtR(desc) : '—'}</td><td class="pv pv-liq">${fmtR(total - desc)}</td>${cels}</tr>`;
     }).join('');
 
@@ -1127,9 +1141,12 @@ async function abrirMapaPassagens() {
     }).join('')}</tr>`;
     const totalRow = `<tr class="ps-total"><td class="td-nome" style="background:#1a3322;color:#fff">Total</td><td>${fmtR(somaTotal)}</td><td>${somaDesc > 0 ? '-' + fmtR(somaDesc) : '—'}</td><td>${fmtR(somaTotal - somaDesc)}</td>${dias.map(() => '<td></td>').join('')}</tr>`;
 
-    corpo.innerHTML = funcs.length
+    const blocoOcultos = ocultos.length
+      ? `<div class="pass-ocultos"><b>Desativados da lista (${ocultos.length}):</b> ${ocultos.map(f => `<button onclick="alternarMapaPass('${f.id}',false)" title="Ativar na lista">+ ${esc(f.nome || '')}</button>`).join(' ')}</div>`
+      : '';
+    corpo.innerHTML = (funcs.length
       ? `<table class="mapa-ponto"><thead>${head}</thead><tbody>${linhas}${totalRow}</tbody></table>`
-      : 'Nenhum funcionário ativo com valor de passagem no cadastro.';
+      : 'Nenhum funcionário ativo na lista.') + blocoOcultos;
   } catch (e) {
     corpo.innerHTML = 'Erro ao carregar: ' + esc(e.message || String(e));
   }
