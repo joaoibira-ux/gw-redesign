@@ -376,7 +376,7 @@
 </div>
 
 <script>
-const VERSAO = '1.23';
+const VERSAO = '1.24';
 let PIN_ATUAL = sessionStorage.getItem('gw_pin') || '';
 const PIN_VALIDO = p => p === '2248' || p === '1176';
 // Sessões de "computador confiável" antigas não guardam o PIN (só o modo) —
@@ -1048,7 +1048,8 @@ async function abrirMapaPassagens() {
       .filter(f => f.ativo !== false && (f.passagem6pct || Number(f.passagens || 0) > 0))
       .sort((a, b) => (a.nome || '').localeCompare(b.nome || '', 'pt-BR'));
     // Desativar/ativar na lista (pedido do João, 2026-12-15): só tira do
-    // mapa (e dos totais dele) — não mexe no cadastro nem no Caixa.
+    // mapa e, desde 2026-12-15, também do fechamento de Passagens do Caixa
+    // (desativado = não recebe passagem).
     const funcs = todosPass.filter(f => f.ocultoMapaPassagens !== true);
     const ocultos = todosPass.filter(f => f.ocultoMapaPassagens === true);
 
@@ -1131,7 +1132,7 @@ async function abrirMapaPassagens() {
         }
         return ehUtil(d) ? '<td><span class="mp-ok">✓</span></td>' : '<td></td>';
       }).join('');
-      return `<tr><td class="td-nome pass-clicavel" onclick="abrirRelPassagem('${f.id}')"><button class="pass-tog" title="Desativar da lista" onclick="event.stopPropagation();alternarMapaPass('${f.id}',true)">✕</button>${esc(f.nome || '')}<br><small style="font-weight:400;color:#888">${fmtR(vd)}/dia${f.passagem6pct ? ' (6%)' : ''}${semDesc ? ' · sem desconto' : ''}</small></td>`
+      return `<tr><td class="td-nome pass-clicavel" onclick="abrirRelPassagem('${f.id}')"><button class="pass-tog" title="Desativar (não recebe passagem)" onclick="event.stopPropagation();alternarMapaPass('${f.id}',true)">✕</button>${esc(f.nome || '')}<br><small style="font-weight:400;color:#888">${fmtR(vd)}/dia${f.passagem6pct ? ' (6%)' : ''}${semDesc ? ' · sem desconto' : ''}</small></td>`
         + `<td class="pv pv-tot">${fmtR(total)}</td><td class="pv pv-desc">${desc > 0 ? '-' + fmtR(desc) : '—'}</td><td class="pv pv-liq">${fmtR(total - desc)}</td>${cels}</tr>`;
     }).join('');
 

@@ -1747,7 +1747,7 @@
     let total = 0, totalDescontoFaltas = 0, totalDescontoIncompletos = 0, totalDescontoAplicado = 0, totalDias = 0, totalIncompletos = 0;
     snap.docs.forEach(d => {
       const f = d.data();
-      if (f.ativo === false) return;
+      if (f.ativo === false || f.ocultoMapaPassagens === true) return; // desativado no Mapa de passagens = sem passagem (2026-12-15)
       const valorDiario = valorPassagemDia(f, proxIni);
       if (valorDiario <= 0) return;
       // passagemSemDescontoFaltas (cadastro): não abate falta nem meia (2026-11-23).
@@ -2500,7 +2500,7 @@
     let total = 0;
     _funcionariosSnap.docs.forEach(d => {
       const f = d.data();
-      if (f.ativo === false) return;
+      if (f.ativo === false || f.ocultoMapaPassagens === true) return; // desativado no Mapa de passagens = sem passagem (2026-12-15)
       const valorDiario = valorPassagemDia(f, proxIni);
       if (valorDiario <= 0) return;
       const semDesc = !!f.passagemSemDescontoFaltas;
@@ -3299,7 +3299,7 @@
       const passagensPorFunc = {}; // id -> { liquido, creditoRestante }
       funcSnap.docs.forEach(d => {
         const f = d.data();
-        if (f.ativo === false) return;
+        if (f.ativo === false || f.ocultoMapaPassagens === true) return; // desativado no Mapa de passagens = sem passagem (2026-12-15)
         const valorDiario = valorPassagemDia(f, proxIni);
         if (valorDiario <= 0) return;
         const semDesc = !!f.passagemSemDescontoFaltas;
