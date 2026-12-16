@@ -1,4 +1,4 @@
-const { onCall, HttpsError } = require("firebase-functions/v2/https");
+const { onCall, onRequest, HttpsError } = require("firebase-functions/v2/https");
 const { onDocumentWritten, onDocumentCreated, onDocumentUpdated } = require("firebase-functions/v2/firestore");
 const { onSchedule } = require("firebase-functions/v2/scheduler");
 const { defineSecret } = require("firebase-functions/params");
@@ -16,6 +16,7 @@ const db = admin.firestore();
 const anthropicApiKey = defineSecret("ANTHROPIC_API_KEY");
 const whatsappToken = defineSecret("WHATSAPP_TOKEN");
 const evolutionApiKey = defineSecret("EVOLUTION_API_KEY");
+const claudeWorkerKey = defineSecret("CLAUDE_WORKER_KEY");
 const WHATSAPP_PHONE_ID = "1090526494154821";
 const WHATSAPP_DESTINO = "5581992114764";
 const EVOLUTION_API_URL = "http://136.114.108.31:8080";
@@ -7503,3 +7504,165 @@ exports.recalcularFolhaAoMudarServico = onDocumentWritten("servicos/{id}", async
     logger.error("[recalcularFolhaAoMudarServico] falha Telegram", { erro: e.message });
   }
 });
+
+// ─────────────────────────────────────────────────────────────────────────
+// Claude GW — chat com a cópia do Claude Code que roda na VM (usuário
+// claudegw, logado na assinatura do João). Pedido do João, 2026-12-16.
+//
+// Coleções (bloqueadas nas regras do Firestore — só Functions/admin acessam):
+//   claudeChat         { usuario, papel: "user"|"assistant", texto, tipo?,
+//                        status: "pendente"|"processando"|"ok"|"erro",
+//                        arquivos: [{ nome, url }], criadoEm }
+//   claudeChatAcessos  doc id = sha256(chave do link pessoal)
+//                        { usuario, nome, whatsapp, ativo }
+//
+// O app (claude/) chama claudeChatApi com a chave do link pessoal.
+// A VM chama claudeWorker com o header x-worker-key (secret CLAUDE_WORKER_KEY).
+// Arquivos gerados pelo agente vão pro Storage e pelo WhatsApp de quem pediu;
+// a chave da Evolution fica só aqui, nunca na VM.
+// ─────────────────────────────────────────────────────────────────────────
+const sha256Hex = s => crypto.createHash("sha256").update(String(s)).digest("hex");
+
+async function claudeChatAcesso(chave) {
+  if (!chave || typeof chave !== "string" || chave.length < 20) return null;
+  const snap = await admin.firestore().collection("claudeChatAcessos").doc(sha256Hex(chave)).get();
+  if (!snap.exists || snap.data().ativo === false) return null;
+  return snap.data();
+}
+
+function claudeChatMsgOut(d) {
+  const x = d.data();
+  return {
+    id: d.id, papel: x.papel, texto: x.texto || "", tipo: x.tipo || null,
+    status: x.status || "ok", arquivos: x.arquivos || [],
+    criadoEm: x.criadoEm && x.criadoEm.toMillis ? x.criadoEm.toMillis() : 0
+  };
+}
+
+exports.claudeChatApi = onCall(
+  { cors: true, invoker: "public" },
+  async (request) => {
+    const { chave, acao, texto } = request.data || {};
+    const acesso = await claudeChatAcesso(chave);
+    if (!acesso) throw new HttpsError("permission-denied", "Link de acesso inválido.");
+    const col = admin.firestore().collection("claudeChat");
+
+    if (acao === "enviar" || acao === "nova") {
+      const t = String(texto || "").trim().slice(0, 20000);
+      if (acao === "enviar" && !t) throw new HttpsError("invalid-argument", "Mensagem vazia.");
+      const ref = await col.add({
+        usuario: acesso.usuario, papel: "user",
+        texto: acao === "nova" ? "🆕 Nova conversa" : t,
+        tipo: acao === "nova" ? "reset" : null,
+        status: "pendente", arquivos: [],
+        criadoEm: admin.firestore.FieldValue.serverTimestamp()
+      });
+      return { id: ref.id };
+    }
+
+    if (acao === "listar") {
+      const snap = await col.where("usuario", "==", acesso.usuario).get();
+      const msgs = snap.docs.map(claudeChatMsgOut).sort((a, b) => a.criadoEm - b.criadoEm).slice(-150);
+      return { nome: acesso.nome, msgs };
+    }
+
+    throw new HttpsError("invalid-argument", "Ação desconhecida.");
+  }
+);
+
+async function enviarArquivoEvolution(numero, buffer, nome, mimetype, caption) {
+  const ehImagem = /^image\//.test(mimetype);
+  const resp = await fetch(`${EVOLUTION_API_URL}/message/sendMedia/${EVOLUTION_INSTANCE}`, {
+    method: "POST",
+    headers: { "apikey": evolutionApiKey.value(), "Content-Type": "application/json" },
+    body: JSON.stringify({
+      number: numero,
+      mediatype: ehImagem ? "image" : "document",
+      mimetype, media: buffer.toString("base64"), fileName: nome, caption: caption || ""
+    })
+  });
+  if (!resp.ok) throw new Error(`Evolution ${resp.status}: ${(await resp.text()).slice(0, 200)}`);
+}
+
+exports.claudeWorker = onRequest(
+  { secrets: [claudeWorkerKey, evolutionApiKey], memory: "512MiB", timeoutSeconds: 300, invoker: "public" },
+  async (req, res) => {
+    const k = req.get("x-worker-key") || "";
+    const esperado = claudeWorkerKey.value();
+    if (!k || k.length !== esperado.length || !crypto.timingSafeEqual(Buffer.from(k), Buffer.from(esperado))) {
+      res.status(403).json({ erro: "proibido" }); return;
+    }
+    const db = admin.firestore();
+    const col = db.collection("claudeChat");
+    const body = req.body || {};
+    try {
+      // Pega a mensagem pendente mais antiga e marca como "processando".
+      if (body.acao === "pegar") {
+        const snap = await col.where("status", "==", "pendente").get();
+        const docs = snap.docs.sort((a, b) =>
+          ((a.data().criadoEm || {}).toMillis?.() || 0) - ((b.data().criadoEm || {}).toMillis?.() || 0));
+        for (const d of docs) {
+          const ok = await db.runTransaction(async t => {
+            const atual = await t.get(d.ref);
+            if (atual.data().status !== "pendente") return false;
+            t.update(d.ref, { status: "processando" });
+            return true;
+          });
+          if (!ok) continue;
+          const x = d.data();
+          const acessos = await db.collection("claudeChatAcessos").where("usuario", "==", x.usuario).limit(1).get();
+          const nome = acessos.empty ? x.usuario : acessos.docs[0].data().nome;
+          res.json({ msg: { id: d.id, usuario: x.usuario, nome, texto: x.texto, tipo: x.tipo || null } });
+          return;
+        }
+        res.json({ msg: null });
+        return;
+      }
+
+      // Resposta do agente (+ arquivos em base64, que vão pro Storage e WhatsApp).
+      if (body.acao === "responder") {
+        const ref = col.doc(String(body.msgId || ""));
+        const orig = await ref.get();
+        if (!orig.exists) { res.status(404).json({ erro: "mensagem não encontrada" }); return; }
+        const usuario = orig.data().usuario;
+        const acessos = await db.collection("claudeChatAcessos").where("usuario", "==", usuario).limit(1).get();
+        const whatsapp = acessos.empty ? null : acessos.docs[0].data().whatsapp;
+
+        const arquivos = [];
+        const falhasZap = [];
+        const bucket = admin.storage().bucket();
+        for (const a of (body.arquivos || []).slice(0, 10)) {
+          const nome = String(a.nome || "arquivo").replace(/[^\w.\- ()À-ú]/g, "_").slice(0, 120);
+          const mimetype = String(a.mimetype || "application/octet-stream");
+          const buffer = Buffer.from(String(a.base64 || ""), "base64");
+          const caminho = `claudeChat/${usuario}/${Date.now()}_${nome}`;
+          const token = crypto.randomUUID();
+          await bucket.file(caminho).save(buffer, { contentType: mimetype, metadata: { metadata: { firebaseStorageDownloadTokens: token } } });
+          const url = `https://firebasestorage.googleapis.com/v0/b/${bucket.name}/o/${encodeURIComponent(caminho)}?alt=media&token=${token}`;
+          let zap = false;
+          if (whatsapp) {
+            try { await enviarArquivoEvolution(whatsapp, buffer, nome, mimetype, `🤖 Claude GW — ${nome}`); zap = true; }
+            catch (e) { falhasZap.push(nome); logger.error("[claudeWorker] falha WhatsApp", { nome, erro: e.message }); }
+          }
+          arquivos.push({ nome, url, whatsapp: zap });
+        }
+        let texto = String(body.texto || "").slice(0, 100000);
+        if (falhasZap.length) texto += `\n\n⚠️ Não consegui mandar pelo WhatsApp: ${falhasZap.join(", ")} (o link está aqui no chat).`;
+
+        await col.add({
+          usuario, papel: "assistant", texto, tipo: null,
+          status: body.erro ? "erro" : "ok", arquivos,
+          criadoEm: admin.firestore.FieldValue.serverTimestamp()
+        });
+        await ref.update({ status: body.erro ? "erro" : "ok" });
+        res.json({ ok: true, arquivos: arquivos.length });
+        return;
+      }
+
+      res.status(400).json({ erro: "ação desconhecida" });
+    } catch (e) {
+      logger.error("[claudeWorker] erro", { erro: e.message });
+      res.status(500).json({ erro: e.message });
+    }
+  }
+);
