@@ -10,7 +10,7 @@ const firebaseConfig = {
 firebase.initializeApp(firebaseConfig);
 const db = firebase.firestore();
 
-const VERSAO = "5.72";
+const VERSAO = "5.73";
 const VALOR_HORA_PINTOR = 10.94;
 
 // Limites de ajudante/pintor por diária no mesmo dia (Configurações) — o
@@ -1659,7 +1659,13 @@ function tentarIniciarFolha() {
       // Listener permanente — sincroniza em tempo real entre dispositivos
       db.collection('folhas').orderBy('criadoEm', 'desc').limit(1).onSnapshot(fSnap => {
         if (fSnap.empty) return;
-        folhaAbertaId = fSnap.docs[0].id;
+        // Folha já PAGA nunca é a folha aberta (bug real, achado 2026-12-17:
+        // depois do fechamento, o próximo Relatório/Resumo regravava a prévia
+        // POR CIMA da folha paga — ela voltava a "fechada", perdia pagaEm e
+        // periodoFim, sumia da DRE e o corte do "já pago" voltava pra folha
+        // anterior. Aconteceu com os fechamentos de 16/11 e 09/12/2026).
+        // Com null, o próximo save cria um documento novo.
+        folhaAbertaId = fSnap.docs[0].data().status === 'paga' ? null : fSnap.docs[0].id;
 
         const lookup = new Map();
         (fSnap.docs[0].data().grupos || []).forEach(g => {
@@ -2166,6 +2172,18 @@ async function salvarFolha(silencioso = false, completarAjudantes = true) {
   });
 
   const batch = db.batch();
+  // Trava final contra o mesmo bug: confere no servidor se a folha "aberta"
+  // não foi paga nesse meio-tempo (ex.: fechada no Caixa com esta tela aberta).
+  if (folhaAbertaId) {
+    try {
+      const atual = await db.collection('folhas').doc(folhaAbertaId).get({ source: 'server' });
+      if (atual.exists && atual.data().status === 'paga') folhaAbertaId = null;
+    } catch (e) {
+      if (!silencioso) alert('Sem conexão para conferir a folha. Tente de novo.');
+      if (!silencioso && btnFechar) { btnFechar.disabled = false; btnFechar.textContent = 'Relatório/Resumo'; }
+      return null;
+    }
+  }
   const folhaRef = folhaAbertaId ? db.collection('folhas').doc(folhaAbertaId) : db.collection('folhas').doc();
   batch.set(folhaRef, folhaDoc);
 

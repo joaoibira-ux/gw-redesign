@@ -1,8 +1,8 @@
-const VERSION = "folha-v5.61";
+const VERSION = "folha-v5.62";
 const ASSETS = [
   "./index.html",
   "./style.css?v=4.25",
-  "./app.js?v=5.55",
+  "./app.js?v=5.79",
   "./Logo-gw.png",
   "./Aviso iPhone.png",
   "./Aviso Adroide.png",
