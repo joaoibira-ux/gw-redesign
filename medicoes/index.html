@@ -9,7 +9,7 @@
   <title>Medições</title>
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <link rel="manifest" href="./manifest.json" />
-  <link rel="stylesheet" href="./style.css?v=4" />
+  <link rel="stylesheet" href="./style.css?v=5" />
   <link rel="apple-touch-icon" href="./Logo-gw.png" />
 </head>
 <body>
@@ -59,6 +59,10 @@
     <div class="full">
       <label for="rv-data">Data</label>
       <input type="text" id="rv-data" placeholder="DD/MM/AAAA" />
+    </div>
+    <div class="full">
+      <label for="rv-mesref">Mês de referência</label>
+      <input type="month" id="rv-mesref" />
     </div>
     <div class="full">
       <label for="rv-valor">Valor Medido (R$)</label>
@@ -116,7 +120,10 @@
         <label class="dt-label" for="dt-notafiscal">Valor da NF (R$)</label>
         <input type="text" inputmode="decimal" id="dt-notafiscal" class="dt-input" />
       </div>
-      <div style="flex:1"></div>
+      <div style="flex:1">
+        <label class="dt-label" for="dt-mesref">Mês de referência</label>
+        <input type="month" id="dt-mesref" class="dt-input" />
+      </div>
     </div>
 
     <div class="dt-info-grid" id="dt-info-grid"></div>
@@ -138,7 +145,7 @@
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-functions-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-storage-compat.js"></script>
-<script src="./app.js?v=3.9"></script>
+<script src="./app.js?v=4.0"></script>
 <script src="../agente.js"></script>
 <script src="../bfcache-fix.js"></script>
 </body>

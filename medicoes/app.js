@@ -7,7 +7,7 @@ const firebaseConfig = {
   appId: "1:472820177992:web:2e1b98c9f6ac3a823d0c7d"
 };
 
-const VERSAO = "3.9";
+const VERSAO = "4.0";
 document.getElementById("versao-app").textContent = "v" + VERSAO;
 
 firebase.initializeApp(firebaseConfig);
@@ -61,6 +61,20 @@ function hoje() {
   ].join("/");
 }
 
+// Mês de referência (pedido do João, 2026-12-16): mês a que a medição se
+// refere, gravado como "AAAA-MM" em mesReferencia. A DRE usa esse campo pra
+// pôr a receita no mês certo; medições antigas sem o campo seguem pela data.
+function mesDaData(dataStr) {
+  const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(String(dataStr || "").trim());
+  return m ? `${m[3]}-${m[2]}` : "";
+}
+function fmtMesRef(v) {
+  const m = /^(\d{4})-(\d{2})$/.exec(v || "");
+  if (!m) return "";
+  const nomes = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
+  return `${nomes[+m[2] - 1]}/${m[1]}`;
+}
+
 let docsCache = {};
 
 function render(docs) {
@@ -97,6 +111,7 @@ function render(docs) {
         </div>
         <div class="card-meta">
           <span>${escHtml(m.data)}</span>
+          ${m.mesReferencia ? `<span class="card-mesref">Ref. ${fmtMesRef(m.mesReferencia)}</span>` : ""}
           <span>Medido: ${fmtMoeda(m.valor)}</span>
           ${m.descontos ? `<span class="card-valor negativo card-meta-desconto">- ${fmtMoeda(m.descontos)}</span>` : ""}
         </div>
@@ -202,6 +217,7 @@ function abrirRevisao(dados) {
 
   document.getElementById("rv-nome").value = "";
   document.getElementById("rv-data").value = hoje();
+  document.getElementById("rv-mesref").value = mesDaData(hoje());
   document.getElementById("rv-valor").value = (dados.total || 0).toFixed(2).replace(".", ",");
   document.getElementById("rv-descontos").value = (dados.descontos || 0).toFixed(2).replace(".", ",");
   document.getElementById("rv-notafiscal").value = (dados.aPagar || 0).toFixed(2).replace(".", ",");
@@ -296,6 +312,11 @@ function salvarRevisao() {
     alert("Informe a data.");
     return;
   }
+  const mesReferencia = document.getElementById("rv-mesref").value;
+  if (!/^\d{4}-\d{2}$/.test(mesReferencia)) {
+    alert("Informe o mês de referência.");
+    return;
+  }
 
   const itens = itensRevisao
     .filter(it => it.servico.trim())
@@ -315,6 +336,7 @@ function salvarRevisao() {
   col.add({
     nome,
     data,
+    mesReferencia,
     valor: parseMoeda(document.getElementById("rv-valor").value),
     descontos: parseMoeda(document.getElementById("rv-descontos").value),
     valorNotaFiscal,
@@ -379,6 +401,7 @@ function abrirDetalhe(id) {
   document.getElementById("dt-valor").value = (m.valor || 0).toFixed(2).replace(".", ",");
   document.getElementById("dt-descontos").value = (m.descontos || 0).toFixed(2).replace(".", ",");
   document.getElementById("dt-notafiscal").value = (m.valorNotaFiscal || 0).toFixed(2).replace(".", ",");
+  document.getElementById("dt-mesref").value = m.mesReferencia || "";
 
   // Apenas romaneios até o atual (inclusive), por ordem cronológica
   const currentTs = m.criadoEm ? m.criadoEm.toMillis() : 0;
@@ -474,6 +497,11 @@ function salvarDetalhe() {
     alert("Informe nome e data.");
     return;
   }
+  const mesReferencia = document.getElementById("dt-mesref").value;
+  if (!/^\d{4}-\d{2}$/.test(mesReferencia)) {
+    alert("Informe o mês de referência.");
+    return;
+  }
 
   const senha = prompt("ALTERAR MEDIÇÃO?\n\n" + nome + "\n\nDigite a senha:");
   if (senha === null) return;
@@ -482,6 +510,7 @@ function salvarDetalhe() {
   col.doc(detalheAtualId).update({
     nome,
     data,
+    mesReferencia,
     valor: parseMoeda(document.getElementById("dt-valor").value),
     descontos: parseMoeda(document.getElementById("dt-descontos").value),
     valorNotaFiscal: parseMoeda(document.getElementById("dt-notafiscal").value)

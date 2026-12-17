@@ -1,4 +1,4 @@
-const VERSAO = "1.6";
+const VERSAO = "1.7";
 document.getElementById("versao-app").textContent = "v" + VERSAO;
 
 firebase.initializeApp({
@@ -102,6 +102,15 @@ function estaNoMes(data, ano, mes) {
   return data && data.getFullYear() === ano && data.getMonth() === mes;
 }
 
+// Mês de competência (pedido do João, 2026-12-16): medições e folhas pagas
+// agora têm mesReferencia ("AAAA-MM"). Quando existe, é ele que decide o mês
+// no DRE; registros antigos sem o campo continuam pela data.
+function noMesCompetencia(reg, ano, mes) {
+  const m = /^(\d{4})-(\d{2})$/.exec(reg.mesReferencia || "");
+  if (m) return +m[1] === ano && +m[2] - 1 === mes;
+  return estaNoMes(parseData(reg.data), ano, mes);
+}
+
 async function carregar() {
   if (_carregando) return;
   _carregando = true;
@@ -132,7 +141,7 @@ async function carregar() {
     // da retenção, então já representa o total faturado no mês certo.
     const itensReceita = medicoesSnap.docs
       .map(d => ({ id: d.id, ...d.data() }))
-      .filter(m => estaNoMes(parseData(m.data), ano, mes));
+      .filter(m => noMesCompetencia(m, ano, mes));
     const totalReceita = itensReceita.reduce((s, m) => s + (Number(m.valorNotaFiscal) || 0), 0);
 
     // ── Contas a Pagar do mês, já categorizadas ──
@@ -180,7 +189,7 @@ async function carregar() {
     // a mais do que o custo real).
     const itensFolha = folhasSnap.docs
       .map(d => ({ id: d.id, ...d.data() }))
-      .filter(f => f.status === 'paga' && estaNoMes(parseData(f.data), ano, mes));
+      .filter(f => f.status === 'paga' && noMesCompetencia(f, ano, mes));
     const totalFolha = itensFolha.reduce((s, f) => s + (Number(f.totalGeral) || 0), 0);
 
     const resultado = totalReceita - totalFolha - totalOperacional - totalContabilidade - totalFinanceira;
@@ -208,7 +217,7 @@ function linhaDetalhePagar(c) {
   return `<div class="detalhe-linha"><span>${escHtml(c.descricao)}</span><span>${fmtMoeda(c.valorReal)}</span></div>`;
 }
 function linhaDetalheFolha(f) {
-  return `<div class="detalhe-linha"><span>Folha de ${escHtml(f.data)}</span><span>${fmtMoeda(f.totalGeral)}</span></div>`;
+  return `<div class="detalhe-linha"><span>Folha de ${escHtml(f.data)}${f.mesReferencia ? ` · ref. ${f.mesReferencia.slice(5)}/${f.mesReferencia.slice(0, 4)}` : ""}</span><span>${fmtMoeda(f.totalGeral)}</span></div>`;
 }
 
 function blocoLinha(id, label, valor, cor, itens, linhaFn, vazio) {

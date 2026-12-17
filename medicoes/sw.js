@@ -1,8 +1,8 @@
-const VERSION = "medicoes-v16";
+const VERSION = "medicoes-v17";
 const ASSETS = [
   "./index.html",
-  "./style.css?v=4",
-  "./app.js?v=3.9",
+  "./style.css?v=5",
+  "./app.js?v=4.0",
   "./manifest.json",
   "./Logo-gw.png"
 ];

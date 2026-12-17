@@ -455,3 +455,11 @@ header {
 .dt-info-ret {
   color: #c62828;
 }
+
+.card-mesref {
+  background: #e8f1ea;
+  color: #1a3322;
+  border-radius: 6px;
+  padding: 1px 7px;
+  font-weight: 600;
+}

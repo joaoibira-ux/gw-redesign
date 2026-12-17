@@ -690,7 +690,7 @@
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-functions-compat.js"></script>
 <script>
-  const VERSAO = "2.64";
+  const VERSAO = "2.65";
 
   // ── Loading overlay ──────────────────────────────────────
   const _rlMsgs = [
@@ -3071,6 +3071,17 @@
       const resumo = `Folha: R$ ${fmt(totalFolha)}\n\nVai ser criada uma conta a pagar com vencimento em ${dataVencimento}.\nOs serviços em medição serão marcados como concluídos, e as diárias zeradas.`;
       if (!confirm('Fechar Medição/Folha?\n\n' + resumo)) return;
 
+      // Mês de referência da folha (pedido do João, 2026-12-16): gravado
+      // como "AAAA-MM" em folhas.mesReferencia e na conta a pagar. A DRE usa
+      // esse campo pra pôr o custo de mão de obra no mês certo. Sugestão:
+      // o mês do último dia coberto pela folha.
+      const sugestaoRef = String(periodoFimFolha.getMonth() + 1).padStart(2, '0') + '/' + periodoFimFolha.getFullYear();
+      const refDigitada = prompt('Mês de referência desta folha (MM/AAAA):', sugestaoRef);
+      if (refDigitada === null) return;
+      const mRef = /^\s*(\d{1,2})\s*\/\s*(\d{4})\s*$/.exec(refDigitada);
+      if (!mRef || +mRef[1] < 1 || +mRef[1] > 12) { alert('Mês de referência inválido. Use MM/AAAA, ex: ' + sugestaoRef); return; }
+      const mesReferencia = mRef[2] + '-' + String(+mRef[1]).padStart(2, '0');
+
       btn.textContent = '📸 Enviando mapa...';
       await capturarSnapshotMapaAntesDoFechamento();
 
@@ -3079,6 +3090,7 @@
 
       batch.set(db.collection('contasPagar').doc(), {
         data: dataVencimento, descricao: 'Folha de Pagamento da Produção', valor: totalFolha,
+        mesReferencia,
         status: 'aberto', criadoEm: firebase.firestore.FieldValue.serverTimestamp()
       });
 
@@ -3087,7 +3099,8 @@
         pagaEm: firebase.firestore.FieldValue.serverTimestamp(),
         // Último dia coberto por esta folha — corte do "já pago" na Folha,
         // no Caixa e no sincronismo de diárias (2026-11-15).
-        periodoFim: isoData(periodoFimFolha)
+        periodoFim: isoData(periodoFimFolha),
+        mesReferencia
       });
 
       // Destrava a edição da Folha automaticamente ao fechar de verdade —
