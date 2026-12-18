@@ -1,4 +1,4 @@
-const VERSAO = "1.7";
+const VERSAO = "1.8";
 document.getElementById("versao-app").textContent = "v" + VERSAO;
 
 firebase.initializeApp({
@@ -192,7 +192,27 @@ async function carregar() {
       .filter(f => f.status === 'paga' && noMesCompetencia(f, ano, mes));
     const totalFolha = itensFolha.reduce((s, f) => s + (Number(f.totalGeral) || 0), 0);
 
-    const resultado = totalReceita - totalFolha - totalOperacional - totalContabilidade - totalFinanceira;
+    // ── Tarifas bancárias (pedido do João, 2026-12-18) ──
+    // A Caixa debita as tarifas direto na conta e ninguém lança no sistema.
+    // Estimativa pela Tabela de Tarifas PJ da Caixa (vigente 02/12/2026):
+    // Pix enviado = 0,89% por Pix, mín. R$ 1,00 e máx. R$ 8,50. Aplicada a
+    // cada saída da conta CEF (origem "ANE...") lançada no caixa. Tarifas
+    // que já foram lançadas de verdade (ex.: "TARIFA MANUTENÇÃO CONTA",
+    // R$ 73/mês) entram pelo valor real e não recebem estimativa de Pix.
+    const saidasCefDoMes = lancamentosSnap.docs
+      .map(d => d.data())
+      .filter(l => estaNoMes(parseData(l.data), ano, mes))
+      .filter(l => String(l.origem || "").startsWith("ANE") && (Number(l.saida) || 0) > 0);
+    const tarifasLancadas = saidasCefDoMes.filter(l => /TARIFA/.test(normTexto(l.descricao)));
+    const pixCef = saidasCefDoMes.filter(l => !/TARIFA/.test(normTexto(l.descricao)));
+    const totalPixEstimado = pixCef.reduce((s, l) => s + tarifaPixCaixa(Number(l.saida)), 0);
+    const itensTarifas = [
+      ...tarifasLancadas.map(l => ({ descricao: l.descricao, valorReal: Number(l.saida) || 0 })),
+      ...(pixCef.length ? [{ descricao: `Pix enviados pela CEF: ${pixCef.length} × 0,89% (mín. R$ 1,00, máx. R$ 8,50) — estimativa`, valorReal: totalPixEstimado }] : [])
+    ];
+    const totalTarifas = itensTarifas.reduce((s, c) => s + c.valorReal, 0);
+
+    const resultado = totalReceita - totalFolha - totalOperacional - totalContabilidade - totalFinanceira - totalTarifas;
 
     renderizar({
       totalReceita, itensReceita,
@@ -200,6 +220,7 @@ async function carregar() {
       totalOperacional, itensOperacional,
       totalContabilidade, itensContabilidade,
       totalFinanceira, itensFinanceira,
+      totalTarifas, itensTarifas,
       resultado
     });
   } catch (e) {
@@ -208,6 +229,11 @@ async function carregar() {
   }
 
   _carregando = false;
+}
+
+// Tarifa de Pix enviado da Caixa PJ (não MEI): 0,89%, mín. R$ 1,00, máx. R$ 8,50.
+function tarifaPixCaixa(valor) {
+  return Math.min(8.5, Math.max(1, (valor || 0) * 0.0089));
 }
 
 function linhaDetalheReceita(m) {
@@ -247,6 +273,7 @@ function renderizar(d) {
       ${blocoLinha("operacional", "(-) Despesas Operacionais", -d.totalOperacional, "negativo", d.itensOperacional, linhaDetalhePagar, "Nenhuma despesa operacional nesse mês.")}
       ${blocoLinha("contabilidade", "(-) Contabilidade e Impostos", -d.totalContabilidade, "negativo", d.itensContabilidade, linhaDetalhePagar, "Nenhuma despesa de contabilidade/impostos nesse mês.")}
       ${blocoLinha("financeira", "(-) Despesas Financeiras", -d.totalFinanceira, "negativo", d.itensFinanceira, linhaDetalhePagar, "Nenhuma despesa financeira nesse mês.")}
+      ${blocoLinha("tarifas", "(-) Tarifas Bancárias (estimada)", -d.totalTarifas, "negativo", d.itensTarifas, linhaDetalhePagar, "Nenhuma saída pela CEF nesse mês.")}
       <div class="dre-sep forte"></div>
       <div class="dre-linha dre-resultado">
         <span class="dre-label">Resultado do Mês</span>

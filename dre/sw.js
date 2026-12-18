@@ -1,4 +1,4 @@
-const VERSION = "dre-v1.8";
+const VERSION = "dre-v1.9";
 const ASSETS = ["./index.html", "./style.css", "./app.js"];
 
 self.addEventListener("install", e => {
