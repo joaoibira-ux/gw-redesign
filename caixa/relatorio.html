@@ -690,7 +690,7 @@
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-functions-compat.js"></script>
 <script>
-  const VERSAO = "2.67";
+  const VERSAO = "2.68";
 
   // ── Loading overlay ──────────────────────────────────────
   const _rlMsgs = [
@@ -1447,13 +1447,16 @@
   ];
   // Desde 2026-11-02 os feriados vêm do cadastro feito no calendário do
   // Rel. Ponto (configuracoes/feriados); a lista acima fica de reserva.
+  // 2026-12-21: a prévia de passagens só aparece (e o fechamento só roda)
+  // depois de ler o calendário — a lista reserva não tem os feriados
+  // marcados pelo João (24/12 e 31/12) e dava dias a mais.
+  let _feriadosLidos = false;
   async function carregarFeriadosGW() {
     try {
       const snap = await db.collection('configuracoes').doc('feriados').get();
-      if (snap.exists && Array.isArray(snap.data().datas)) FERIADOS_GW = snap.data().datas;
+      if (snap.exists && Array.isArray(snap.data().datas)) { FERIADOS_GW = snap.data().datas; _feriadosLidos = true; }
     } catch (e) { console.error('Falha ao carregar feriados:', e); }
   }
-  carregarFeriadosGW();
   function ehFeriado(d) {
     return FERIADOS_GW.includes(d.toLocaleDateString("en-CA"));
   }
@@ -1719,14 +1722,18 @@
   // Carregado uma vez (dados de ponto já fechados no passado, não precisa de
   // listener ao vivo) — re-renderiza a prévia de passagens quando terminar.
   let _refPassagens = new Date();
+  let _passagensProntas = false;
   let _faltasMap = new Map();
   let _incompletosMap = new Map();
-  refPassagens().then(async ref => {
+  // Recalcula na hora quando o calendário de feriados muda (2026-12-21).
+  const atualizarPassagens = () => refPassagens().then(async ref => {
     _refPassagens = ref;
     _faltasMap = await calcularFaltasQuinzenaAtual(ref, periodoFaltasPassagens(ref, _refPassagensDe));
     _incompletosMap = new Map([..._faltasMap].map(([k, v]) => [k, v.meias || 0]));
+    _passagensProntas = _feriadosLidos;
     if (_funcionariosSnap) renderPrevisaoPassagens(_funcionariosSnap);
   }).catch(e => console.error('Falha ao calcular faltas da quinzena das passagens:', e));
+  db.collection('configuracoes').doc('feriados').onSnapshot(atualizarPassagens, e => console.error('Falha ao ouvir feriados:', e));
 
   // ── Passagens da Semana (era da Quinzena até 2026-11-13) ──
   // "passagens" no cadastro agora é o valor por dia útil (não mais o total
@@ -1736,7 +1743,7 @@
   // exatamente um dia, sem aproximação.
   function renderPrevisaoPassagens(snap) {
     const el = document.getElementById('previsao-passagens');
-    if (!el) return;
+    if (!el || !_passagensProntas) return;
     const { inicio: proxIni, fim: proxFim } = periodoPassagensAPagar(_refPassagens);
     const { inicio: qDescIni, fim: qDescFim } = periodoFaltasPassagens(_refPassagens, _refPassagensDe);
     const diasUteisProxima = contarDiasUteis(proxIni, proxFim);
@@ -2491,7 +2498,7 @@
   // "passagens" = valor por dia útil (ver renderPrevisaoPassagens) — mesmo
   // cálculo, só o total geral.
   function calcularTotalPassagensQuinzena() {
-    if (!_funcionariosSnap) return 0;
+    if (!_funcionariosSnap || !_passagensProntas) return 0;
     const { inicio: proxIni, fim: proxFim } = periodoPassagensAPagar(_refPassagens);
     const diasUteisProxima = contarDiasUteis(proxIni, proxFim);
     let total = 0;
@@ -3272,6 +3279,7 @@
       const ref = await refPassagens();
       const faltasMap = await calcularFaltasQuinzenaAtual(ref, periodoFaltasPassagens(ref, _refPassagensDe));
       const incompletosMap = new Map([...faltasMap].map(([k, v]) => [k, v.meias || 0]));
+      if (!_feriadosLidos) throw new Error('não consegui ler o calendário de feriados. Confira a internet e tente de novo.');
       const { inicio: proxIni, fim: proxFim } = periodoPassagensAPagar(ref);
       const diasUteisProxima = contarDiasUteis(proxIni, proxFim);
 
