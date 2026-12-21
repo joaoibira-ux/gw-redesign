@@ -6272,6 +6272,12 @@ exports.relatorioRefeicoesHoje = onSchedule(
   async () => {
     const hojeISO = new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
     const dados = await calcularRefeicoesHojeComNomes(hojeISO);
+    // Feriado (calendário do Rel. Ponto) sem nenhuma refeição: não envia
+    // (pedido do João, 2026-12-21). Se alguém trabalhar no feriado, sai normal.
+    if (!dados.cafeNomes.length && !dados.almocoNomes.length && (await carregarFeriados()).includes(hojeISO)) {
+      logger.info("[relatorioRefeicoesHoje] feriado sem refeições — não enviado", { hojeISO });
+      return;
+    }
     const buffer = await gerarImagemRefeicoesHoje(dados);
 
     try {
