@@ -319,7 +319,7 @@
 
 <div class="tela-cheia" id="tela-pass">
   <div class="tela-cheia-top"><button onclick="mudarQuinzenaPass(-1)">‹</button><b id="pass-titulo">Mapa de passagens</b><button onclick="mudarQuinzenaPass(1)">›</button><button onclick="fecharTela('tela-pass')">✕ Fechar</button></div>
-  <div class="tela-cheia-legenda">Total = passagens dos próximos dias úteis (normalmente 5) depois do período (pagas adiantadas, semanal) · <span class="mp-falta">-R$</span> desconto do dia: falta ou falta/suspensão registrada = 1 passagem · <span class="ps-meia">&nbsp;só entrada&nbsp;</span> = meia passagem · sábado não compensa falta · mesmas regras do fechamento de Passagens no Caixa</div>
+  <div class="tela-cheia-legenda">Total = passagens dos dias úteis depois do período, até a segunda seguinte (pagas adiantadas, semanal) · <span class="mp-falta">-R$</span> desconto do dia: falta ou falta/suspensão registrada = 1 passagem · <span class="ps-meia">&nbsp;só entrada&nbsp;</span> = meia passagem · sábado não compensa falta · mesmas regras do fechamento de Passagens no Caixa</div>
   <div class="tela-cheia-corpo" id="pass-corpo">Carregando...</div>
 </div>
 
@@ -376,7 +376,7 @@
 </div>
 
 <script>
-const VERSAO = '1.25';
+const VERSAO = '1.26';
 let PIN_ATUAL = sessionStorage.getItem('gw_pin') || '';
 const PIN_VALIDO = p => p === '2248' || p === '1176';
 // Sessões de "computador confiável" antigas não guardam o PIN (só o modo) —
@@ -913,23 +913,19 @@ async function apagarRegistrosDia() {
 //     antecipado), desconto limitado a esse número de dias.
 // Períodos SEMANAIS (2026-11-30): o mapa usa a mesma janela de faltas do
 // Caixa (Passagens da Semana) — passagensPagasDe a passagensPagasAte de
-// configuracoes/geral, pagando os 5 dias úteis seguintes. Antes o mapa
+// configuracoes/geral, pagando os dias úteis até a segunda seguinte. Antes o mapa
 // continuava por quinzena (16–30/11) enquanto o Caixa já era semanal, e os
-// dois davam valores diferentes. Navegando: cada período = 5 dias úteis;
+// dois davam valores diferentes. Navegando: cada período = terça a segunda;
 // antes de 16/11/2026 (início das semanais) volta pras quinzenas antigas.
 let passPer = null; // { ini, fim } — fim inclusivo
 const INICIO_PASS_SEMANAL = new Date(2026, 10, 16);
-const DIAS_UTEIS_PASS = 5;
-// Exceções (pedido do João, 2026-12-21, semana do Natal): período que paga
-// menos de 5 dias úteis. configuracoes/geral.passagensAjustes = { 'AAAA-MM-DD'
-// (1º dia pago): dias úteis }. Mesma regra em caixa/relatorio.html.
-let _passAjustes = {};
-const diasUteisDoPeriodo = ini => Number(_passAjustes[isoDe(ini)]) || DIAS_UTEIS_PASS;
-async function carregarAjustesPass() {
-  try {
-    const c = await db.collection('configuracoes').doc('geral').get();
-    _passAjustes = (c.exists && c.data().passagensAjustes) || {};
-  } catch (e) { console.error('Falha ao ler passagensAjustes:', e); }
+// Sempre até a segunda seguinte (pedido do João, 2026-12-21): paga toda
+// segunda, de terça até a próxima segunda, só os dias úteis — semana com
+// feriado paga menos dias. Mesma regra em caixa/relatorio.html.
+function segundaSeguinte(ini) {
+  const d = new Date(ini);
+  do d.setDate(d.getDate() + 1); while (d.getDay() !== 1);
+  return d;
 }
 const _dataBR = s => { const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(s || ''); return m ? new Date(+m[3], +m[2] - 1, +m[1]) : null; };
 async function periodoPassagensAtual() {
@@ -943,26 +939,24 @@ async function periodoPassagensAtual() {
   return { ini: q, fim: f };
 }
 async function mudarQuinzenaPass(delta) {
-  const [fer] = await Promise.all([carregarFeriadosRP(), carregarAjustesPass()]);
-  const ehUtil = d => d.getDay() >= 1 && d.getDay() <= 5 && !fer.has(isoDe(d));
-  if (delta > 0) {
+    if (delta > 0) {
     const ini = new Date(passPer.fim); ini.setDate(ini.getDate() + 1);
     if (ini < INICIO_PASS_SEMANAL) {
       const f = fimQuinzena(quinzenaDe(ini)); f.setDate(f.getDate() - 1);
       passPer = { ini, fim: f };
     } else {
-      let n = 0, d = new Date(ini);
-      for (let i = 0; i < 40; i++, d.setDate(d.getDate() + 1)) if (ehUtil(d) && ++n === diasUteisDoPeriodo(ini)) break;
-      passPer = { ini, fim: new Date(d) };
+      passPer = { ini, fim: segundaSeguinte(ini) };
     }
   } else {
     const fim = new Date(passPer.ini); fim.setDate(fim.getDate() - 1);
     if (fim < INICIO_PASS_SEMANAL) {
       passPer = { ini: quinzenaDe(fim), fim };
     } else {
-      let n = 0, d = new Date(fim);
-      for (let i = 0; i < 40; i++, d.setDate(d.getDate() - 1)) if (ehUtil(d) && ++n === diasUteisDoPeriodo(d)) break;
-      passPer = { ini: d < INICIO_PASS_SEMANAL ? new Date(INICIO_PASS_SEMANAL) : new Date(d), fim };
+      // começa na terça, depois da segunda anterior
+      const d = new Date(fim);
+      do d.setDate(d.getDate() - 1); while (d.getDay() !== 1);
+      if (d > INICIO_PASS_SEMANAL) d.setDate(d.getDate() + 1);
+      passPer = { ini: d < INICIO_PASS_SEMANAL ? new Date(INICIO_PASS_SEMANAL) : d, fim };
     }
   }
   abrirMapaPassagens();
@@ -1053,8 +1047,7 @@ async function abrirMapaPassagens() {
         .where('timestamp', '>=', firebase.firestore.Timestamp.fromDate(buscaIni))
         .where('timestamp', '<', firebase.firestore.Timestamp.fromDate(buscaFim)).get(),
       db.collection('ocorrencias').where('dataISO', '>=', isoDe(buscaIni)).where('dataISO', '<', isoDe(buscaFim)).get(),
-      carregarFeriadosRP(),
-      carregarAjustesPass()
+      carregarFeriadosRP()
     ]);
     const todosPass = funcSnap.docs.map(d => ({ id: d.id, ...d.data() }))
       .filter(f => f.ativo !== false && (f.passagem6pct || Number(f.passagens || 0) > 0))
@@ -1078,13 +1071,11 @@ async function abrirMapaPassagens() {
     const ehUtil = d => d.getDay() >= 1 && d.getDay() <= 5 && !fer.has(isoDe(d));
 
     // Bruto pago adiantado: desde 2026-11-13 as passagens são semanais — os
-    // próximos 5 dias úteis depois do período (mesma regra do Caixa,
+    // dias úteis depois do período até a segunda seguinte (mesma regra do Caixa,
     // periodoPassagensAPagar). Ex.: quinzena 01–15/11 -> paga 16 a 23/11.
     let diasUteisProx = 0;
-    const proxFim = new Date(fim);
-    for (let d = new Date(fim); diasUteisProx < diasUteisDoPeriodo(fim); d.setDate(d.getDate() + 1)) {
-      if (ehUtil(d)) { diasUteisProx++; proxFim.setTime(d.getTime()); }
-    }
+    const proxFim = segundaSeguinte(fim);
+    for (let d = new Date(fim); d <= proxFim; d.setDate(d.getDate() + 1)) if (ehUtil(d)) diasUteisProx++;
 
     const hoje0 = new Date(); hoje0.setHours(0, 0, 0, 0);
     const dias = [];

@@ -690,7 +690,7 @@
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-functions-compat.js"></script>
 <script>
-  const VERSAO = "2.66";
+  const VERSAO = "2.67";
 
   // ── Loading overlay ──────────────────────────────────────
   const _rlMsgs = [
@@ -1488,27 +1488,18 @@
   }
 
   // Passagens SEMANAIS (pedido do João, 2026-11-13): pagas toda segunda à
-  // noite, adiantadas, cobrindo os próximos 5 dias úteis a partir do dia
+  // noite, adiantadas, cobrindo os dias úteis até a segunda seguinte
+  // (pedido do João, 2026-12-21; antes eram 5 dias úteis fixos), a partir do dia
   // seguinte ao último período pago (configuracoes/geral.passagensPagasAte;
   // feriado não conta como dia útil). Faltas descontadas = as do período
   // pago anteriormente (passagensPagasDe a passagensPagasAte). Primeiro
   // fechamento semanal: pagou 16/11 a 23/11 (20/11 feriado) descontando as
   // faltas de 01–15/11, último período quinzenal.
-  const DIAS_UTEIS_PASSAGENS = 5;
-  // Exceções (pedido do João, 2026-12-21, semana do Natal): período que paga
-  // menos de 5 dias úteis. configuracoes/geral.passagensAjustes = { 'AAAA-MM-DD'
-  // (1º dia pago): dias úteis }. Lido em refPassagens; mesma regra no Mapa de
-  // passagens (relatorio-ponto/index.html).
-  let _passAjustes = {};
   function periodoPassagensAPagar(ate) {
     const inicio = new Date(ate); inicio.setHours(0, 0, 0, 0); inicio.setDate(inicio.getDate() + 1);
-    const nDias = Number(_passAjustes[inicio.toLocaleDateString('en-CA')]) || DIAS_UTEIS_PASSAGENS;
-    let n = 0;
-    for (let i = 0; i < 40; i++) {
-      const d = new Date(inicio.getFullYear(), inicio.getMonth(), inicio.getDate() + i);
-      if (d.getDay() >= 1 && d.getDay() <= 5 && !ehFeriado(d) && ++n === nDias) return { inicio, fim: d };
-    }
-    return { inicio, fim: new Date(inicio) };
+    const fim = new Date(inicio);
+    do fim.setDate(fim.getDate() + 1); while (fim.getDay() !== 1);
+    return { inicio, fim };
   }
   function periodoFaltasPassagens(ate, de) {
     const fim = new Date(ate); fim.setHours(0, 0, 0, 0);
@@ -1718,7 +1709,6 @@
   async function refPassagens() {
     try {
       const c = await db.collection('configuracoes').doc('geral').get();
-      _passAjustes = (c.exists && c.data().passagensAjustes) || {};
       _refPassagensDe = c.exists ? parseDataBRparaDate(c.data().passagensPagasDe || '') : null;
       const ate = c.exists ? parseDataBRparaDate(c.data().passagensPagasAte || '') : null;
       if (ate) return ate;

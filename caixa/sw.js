@@ -1,4 +1,4 @@
-const VERSION = "caixa-v135";
+const VERSION = "caixa-v136";
 const ASSETS = [
   "./index.html",
   "./style.css?v=35",
