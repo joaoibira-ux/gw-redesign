@@ -324,10 +324,6 @@ async function salvarFiscal(e) {
 // serviço pendente fica azul claro no mapa e na Folha só esse funcionário
 // pode apontá-lo. Fica em locais/{id}.servicos[].reservadoPara = {id, nome}.
 // Mesmos PINs do fiscal.
-function ehGesso(nome) {
-  return (nome || "").toLowerCase().includes("pasta");
-}
-
 async function abrirEscolhaReserva(e) {
   e.stopPropagation();
   if (SO_LEITURA) return;
