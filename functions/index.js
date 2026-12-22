@@ -4406,6 +4406,34 @@ exports.agenteGW = onCall(
 // MESMO contato. A Evolution expõe o número de telefone real em
 // key.remoteJidAlt quando isso acontece, então sempre preferimos esse campo
 // pra identificar o remetente.
+// Convivência com o "Meu Contador" (outro agente, roda no PC do João e
+// recebe as mesmas mensagens desta instância pelo webhook). Quando o João
+// escreve "tia tania", a conversa passa a ser do Meu Contador: este agente
+// ignora as mensagens diretas do João até "tchau"/"sair"/"encerrar" ou 30 min
+// sem mensagens de texto. MESMA regra do controlar_sessao() do Meu Contador (app.py),
+// senão os dois respondem a mesma mensagem. Grupo e Antônio não são afetados.
+const FRASE_MEU_CONTADOR = "tia tania";
+const SESSAO_MEU_CONTADOR_SEG = 30 * 60;
+
+function normalizarTextoSessao(texto) {
+  const semAcento = (texto || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  return (semAcento.match(/[\p{L}\p{N}_]+/gu) || []).join(" ");
+}
+
+// Retorna { ignorar, ultimo }: "ultimo" é o timestamp (seg) da última
+// mensagem da conversa aberta com o Meu Contador (0 = nenhuma aberta).
+function sessaoMeuContador(texto, timestamp, ultimo) {
+  const limpo = normalizarTextoSessao(texto);
+  // PDF/foto: o Meu Contador só trata texto, então fica com este agente
+  // (e não renova a conversa do Meu Contador).
+  if (!limpo) return { ignorar: false, ultimo };
+  const chamou = ` ${limpo} `.includes(` ${FRASE_MEU_CONTADOR} `);
+  const aberta = !!ultimo && timestamp - ultimo < SESSAO_MEU_CONTADOR_SEG;
+  if (!chamou && !aberta) return { ignorar: false, ultimo: 0 };
+  const fim = ["sair", "tchau", "encerrar"].flatMap(p => [p, `${p} ${FRASE_MEU_CONTADOR}`]);
+  return { ignorar: true, ultimo: fim.includes(limpo) ? 0 : timestamp };
+}
+
 // Uma passada de checagem+resposta. Retorna quantas mensagens processou.
 async function passadaPollingWhatsApp(apiKeyValue) {
   const estadoRef = db.collection("agenteWhatsappPolling").doc("estado");
@@ -4421,6 +4449,7 @@ async function passadaPollingWhatsApp(apiKeyValue) {
   const estado = estadoSnap.data();
   const ultimoTimestamp = estado.ultimoTimestampProcessado || 0;
   const idsProcessados = estado.idsProcessados || [];
+  let ultimoMeuContador = estado.ultimoMeuContador || 0;
 
   const respBusca = await fetch(`${EVOLUTION_API_URL}/chat/findMessages/${EVOLUTION_INSTANCE}`, {
     method: "POST",
@@ -4500,6 +4529,15 @@ async function passadaPollingWhatsApp(apiKeyValue) {
       msg.message.conversation ||
       (msg.message.extendedTextMessage && msg.message.extendedTextMessage.text)
     )) || "";
+
+    if (!ehGrupo) {
+      const sessao = sessaoMeuContador(texto, Number(msg.messageTimestamp), ultimoMeuContador);
+      ultimoMeuContador = sessao.ultimo;
+      if (sessao.ignorar) {
+        logger.info("[pollingAgenteWhatsApp] mensagem do Meu Contador, ignorada", { msgId: msg.key.id });
+        continue;
+      }
+    }
 
     // Remove a marcação "@5581992114764" (ou variação) que o WhatsApp
     // embute no texto quando o remetente menciona o bot no grupo — o
@@ -4587,7 +4625,8 @@ Houve uma falha técnica ao processar a imagem (${e.message}). Avise o usuário 
 
   await estadoRef.set({
     ultimoTimestampProcessado: maiorTimestamp,
-    idsProcessados: [...idsProcessados, ...novosIds].slice(-50)
+    idsProcessados: [...idsProcessados, ...novosIds].slice(-50),
+    ultimoMeuContador
   });
 
   logger.info(`[pollingAgenteWhatsApp] processadas ${novas.length} mensagem(ns)`);
