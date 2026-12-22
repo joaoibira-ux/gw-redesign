@@ -12,7 +12,7 @@ const firebaseConfig = {
   messagingSenderId: "472820177992",
   appId: "1:472820177992:web:2e1b98c9f6ac3a823d0c7d"
 };
-const VERSAO = "1.1";
+const VERSAO = "1.2";
 document.getElementById("versao-app").textContent = "v" + VERSAO;
 
 firebase.initializeApp(firebaseConfig);
@@ -34,8 +34,14 @@ if (CHAVE) {
     start_url: base + "?k=" + encodeURIComponent(CHAVE), scope: base,
     display: "standalone", background_color: "#1a3322", theme_color: "#1a3322"
   };
-  const link = document.querySelector('link[rel="manifest"]');
-  if (link) link.href = "data:application/manifest+json," + encodeURIComponent(JSON.stringify(man));
+  // Sem manifest fixo no HTML: o iPhone usava o start_url dele (sem a
+  // chave) ao instalar. Sem manifest, ele instala com o endereço atual.
+  if (!/iPhone|iPad|iPod/i.test(navigator.userAgent)) {
+    const link = document.createElement("link");
+    link.rel = "manifest";
+    link.href = "data:application/manifest+json," + encodeURIComponent(JSON.stringify(man));
+    document.head.appendChild(link);
+  }
 }
 
 const elChat = document.getElementById("chat");
@@ -125,6 +131,15 @@ function bloquear() {
   document.getElementById("bloqueio").style.display = "flex";
   elSub.textContent = "sem acesso";
 }
+// App instalado sem a chave: colar o link (ou só a chave) uma vez aqui
+// guarda no armazenamento do próprio app.
+document.getElementById("btn-colar").addEventListener("click", () => {
+  const t = document.getElementById("colar-link").value.trim();
+  const m = t.match(/[?&]k=([A-Za-z0-9_-]+)/) || t.match(/^([A-Za-z0-9_-]{16,})$/);
+  if (!m) { alert("Link inválido. Cole o link pessoal completo."); return; }
+  localStorage.setItem("claude_gw_chave", m[1]);
+  location.replace(location.pathname + "?k=" + encodeURIComponent(m[1]));
+});
 
 document.getElementById("form").addEventListener("submit", e => {
   e.preventDefault();

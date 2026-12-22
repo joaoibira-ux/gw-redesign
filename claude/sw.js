@@ -1,8 +1,8 @@
-const VERSION = "claude-v2";
+const VERSION = "claude-v3";
 const ASSETS = [
   "./index.html",
-  "./style.css?v=1.0",
-  "./app.js?v=1.1",
+  "./style.css?v=1.1",
+  "./app.js?v=1.2",
   "./manifest.json"
 ];
 

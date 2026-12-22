@@ -8,8 +8,7 @@
   <meta name="apple-mobile-web-app-title" content="Claude GW" />
   <title>Claude GW</title>
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
-  <link rel="manifest" href="./manifest.json" />
-  <link rel="stylesheet" href="./style.css?v=1.0" />
+  <link rel="stylesheet" href="./style.css?v=1.1" />
   <link rel="apple-touch-icon" href="../Logo-gw.png" />
 </head>
 <body>
@@ -38,12 +37,15 @@
     <div style="font-size:3rem">🤖</div>
     <h2>Acesso pessoal</h2>
     <p>Abra este chat pelo seu link pessoal de acesso. Depois da primeira vez, ele fica lembrado neste aparelho.</p>
+    <p>Se abriu pelo ícone da tela inicial, cole o link aqui:</p>
+    <input id="colar-link" class="colar-link" type="text" placeholder="Cole o link pessoal" autocomplete="off" autocapitalize="off" spellcheck="false" />
+    <button id="btn-colar" class="btn-colar" type="button">Entrar</button>
   </div>
 </div>
 
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-functions-compat.js"></script>
-<script src="./app.js?v=1.1"></script>
+<script src="./app.js?v=1.2"></script>
 <script src="../bfcache-fix.js"></script>
 </body>
 </html>

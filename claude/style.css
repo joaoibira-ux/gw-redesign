@@ -74,3 +74,5 @@ header {
 .bloqueio-card { background: #fff; border-radius: 16px; padding: 28px 22px; max-width: 360px; text-align: center; }
 .bloqueio-card h2 { color: #1a3322; margin: 8px 0; }
 .bloqueio-card p { color: #444; line-height: 1.5; font-size: .92rem; }
+.colar-link { width: 100%; box-sizing: border-box; margin-top: 6px; padding: 12px; border: 1px solid #c9d6cc; border-radius: 10px; font-size: 16px; }
+.btn-colar { width: 100%; margin-top: 10px; padding: 12px; border: 0; border-radius: 10px; background: #1a3322; color: #fff; font-size: 1rem; font-weight: 600; }
