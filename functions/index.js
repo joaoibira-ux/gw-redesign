@@ -4409,8 +4409,8 @@ exports.agenteGW = onCall(
 // Convivência com o "Meu Contador" (outro agente, roda no PC do João e
 // recebe as mesmas mensagens desta instância pelo webhook). Quando o João
 // escreve "tia tania", a conversa passa a ser do Meu Contador: este agente
-// ignora as mensagens diretas do João até "tchau"/"sair"/"encerrar" ou 30 min
-// sem mensagens de texto. MESMA regra do controlar_sessao() do Meu Contador (app.py),
+// ignora as mensagens diretas do João (texto e imagem) até "tchau"/"sair"/
+// "encerrar" ou 30 min sem mensagens. PDF/áudio ficam sempre aqui. MESMA regra do controlar_sessao() do Meu Contador (app.py),
 // senão os dois respondem a mesma mensagem. Grupo e Antônio não são afetados.
 const FRASE_MEU_CONTADOR = "tia tania";
 const SESSAO_MEU_CONTADOR_SEG = 30 * 60;
@@ -4422,13 +4422,15 @@ function normalizarTextoSessao(texto) {
 
 // Retorna { ignorar, ultimo }: "ultimo" é o timestamp (seg) da última
 // mensagem da conversa aberta com o Meu Contador (0 = nenhuma aberta).
-function sessaoMeuContador(texto, timestamp, ultimo) {
-  const limpo = normalizarTextoSessao(texto);
-  // PDF/foto: o Meu Contador só trata texto, então fica com este agente
-  // (e não renova a conversa do Meu Contador).
-  if (!limpo) return { ignorar: false, ultimo };
-  const chamou = ` ${limpo} `.includes(` ${FRASE_MEU_CONTADOR} `);
+function sessaoMeuContador(texto, timestamp, ultimo, ehImagem) {
   const aberta = !!ultimo && timestamp - ultimo < SESSAO_MEU_CONTADOR_SEG;
+  if (!(texto || "").trim()) {
+    // Sem texto: imagem com a conversa aberta é do Meu Contador (renova);
+    // PDF, áudio etc. — ou imagem sem conversa aberta — ficam com este agente.
+    return ehImagem && aberta ? { ignorar: true, ultimo: timestamp } : { ignorar: false, ultimo };
+  }
+  const limpo = normalizarTextoSessao(texto);
+  const chamou = ` ${limpo} `.includes(` ${FRASE_MEU_CONTADOR} `);
   if (!chamou && !aberta) return { ignorar: false, ultimo: 0 };
   const fim = ["sair", "tchau", "encerrar"].flatMap(p => [p, `${p} ${FRASE_MEU_CONTADOR}`]);
   return { ignorar: true, ultimo: fim.includes(limpo) ? 0 : timestamp };
@@ -4531,7 +4533,8 @@ async function passadaPollingWhatsApp(apiKeyValue) {
     )) || "";
 
     if (!ehGrupo) {
-      const sessao = sessaoMeuContador(texto, Number(msg.messageTimestamp), ultimoMeuContador);
+      const sessao = sessaoMeuContador(texto, Number(msg.messageTimestamp), ultimoMeuContador,
+        !!(msg.message && msg.message.imageMessage));
       ultimoMeuContador = sessao.ultimo;
       if (sessao.ignorar) {
         logger.info("[pollingAgenteWhatsApp] mensagem do Meu Contador, ignorada", { msgId: msg.key.id });
