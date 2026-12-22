@@ -5726,7 +5726,9 @@ async function enviarImagemEvolution(buffer, filename, caption, apiKeyValue, des
 exports.enviarReciboWhatsApp = onCall(
   { secrets: [evolutionApiKey], cors: true, invoker: "public" },
   async (request) => {
-    const { telefone, imagemBase64, legenda, nomeArquivo } = request.data || {};
+    const { telefone, imagemBase64, legenda, nomeArquivo, mimetype } = request.data || {};
+    // PDF (2026-12-22): mesmo caminho, mas vai como documento. Só PNG e PDF.
+    const ehPdf = mimetype === "application/pdf";
     if (!telefone) throw new HttpsError("invalid-argument", "telefone é obrigatório.");
     if (!imagemBase64) throw new HttpsError("invalid-argument", "imagemBase64 é obrigatória.");
 
@@ -5740,10 +5742,10 @@ exports.enviarReciboWhatsApp = onCall(
       headers: { "apikey": evolutionApiKey.value(), "Content-Type": "application/json" },
       body: JSON.stringify({
         number: numero,
-        mediatype: "image",
-        mimetype: "image/png",
+        mediatype: ehPdf ? "document" : "image",
+        mimetype: ehPdf ? "application/pdf" : "image/png",
         media: base64Limpo,
-        fileName: nomeArquivo || "recibo.png",
+        fileName: nomeArquivo || (ehPdf ? "documento.pdf" : "recibo.png"),
         caption: legenda || ""
       })
     });
