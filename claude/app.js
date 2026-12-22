@@ -12,19 +12,31 @@ const firebaseConfig = {
   messagingSenderId: "472820177992",
   appId: "1:472820177992:web:2e1b98c9f6ac3a823d0c7d"
 };
-const VERSAO = "1.0";
+const VERSAO = "1.1";
 document.getElementById("versao-app").textContent = "v" + VERSAO;
 
 firebase.initializeApp(firebaseConfig);
 const api = firebase.functions().httpsCallable("claudeChatApi");
 
-// Chave do link pessoal: vem na URL uma vez, fica no aparelho e some da barra.
+// Chave do link pessoal: vem na URL (?k=) e fica guardada no aparelho.
+// Ela continua na barra e vai no start_url do manifest (achado real,
+// 2026-12-22: tirando o ?k= da barra, "Adicionar à tela inicial" criava o
+// ícone sem a chave e, no iPhone, o app instalado não enxerga o
+// armazenamento do Safari — abria "sem acesso").
 const params = new URLSearchParams(location.search);
-if (params.get("k")) {
-  localStorage.setItem("claude_gw_chave", params.get("k"));
-  history.replaceState(null, "", location.pathname);
-}
+if (params.get("k")) localStorage.setItem("claude_gw_chave", params.get("k"));
 const CHAVE = localStorage.getItem("claude_gw_chave");
+if (CHAVE) {
+  if (params.get("k") !== CHAVE) history.replaceState(null, "", location.pathname + "?k=" + encodeURIComponent(CHAVE));
+  const base = location.origin + location.pathname.replace(/[^/]*$/, "");
+  const man = {
+    name: "Claude GW", short_name: "Claude GW",
+    start_url: base + "?k=" + encodeURIComponent(CHAVE), scope: base,
+    display: "standalone", background_color: "#1a3322", theme_color: "#1a3322"
+  };
+  const link = document.querySelector('link[rel="manifest"]');
+  if (link) link.href = "data:application/manifest+json," + encodeURIComponent(JSON.stringify(man));
+}
 
 const elChat = document.getElementById("chat");
 const elTexto = document.getElementById("texto");
