@@ -107,7 +107,7 @@ Extraia um objeto JSON com 4 campos:
 
 2. "total": o valor da linha "TOTAL", na coluna "Executado no Período" do bloco PREÇOS (geralmente é a soma dos valores de "itens").
 
-3. "descontos": o valor da linha "VALORES A DESCONTAR" (geralmente destacada em vermelho). Se essa linha não existir, use 0.
+3. "descontos": o valor da linha "VALORES A DESCONTAR" (geralmente destacada em vermelho), NA MESMA coluna "Executado no Período" do bloco PREÇOS — não use as colunas Contratado, Acumulado Anterior ou Acumulado dessa linha. Se nessa coluna estiver "-" ou vazio, ou se a linha não existir, use 0.
 
 4. "aPagar": o valor da linha "A PAGAR" (fica logo abaixo de "VALORES A DESCONTAR").
 
@@ -4651,13 +4651,24 @@ exports.pollingAgenteWhatsApp = onSchedule(
 );
 
 exports.extrairMedicoes = onCall(
-  { secrets: [anthropicApiKey], timeoutSeconds: 60, memory: "512MiB", cors: true, invoker: "public" },
+  { secrets: [anthropicApiKey], timeoutSeconds: 120, memory: "512MiB", cors: true, invoker: "public" },
   async (request) => {
     const { imageBase64, mimeType } = request.data || {};
 
     if (!imageBase64 || typeof imageBase64 !== "string") {
       throw new HttpsError("invalid-argument", "imageBase64 é obrigatório.");
     }
+    // PDF do boletim (2026-12-22): vai como documento; a IA lê o texto do
+    // arquivo. O PDF da Paradigma traz a memória de cálculo e o relatório do
+    // ZapSign nas páginas seguintes — só a 1ª página (o boletim) interessa.
+    const ehPdf = mimeType === "application/pdf";
+    const anexo = ehPdf
+      ? { type: "document", source: { type: "base64", media_type: "application/pdf", data: imageBase64 } }
+      : { type: "image", source: { type: "base64", media_type: mimeType || "image/jpeg", data: imageBase64 } };
+    const promptFinal = ehPdf
+      ? PROMPT.replace("Esta imagem é um boletim", "Este PDF é um boletim") +
+        "\n\nO PDF pode ter outras páginas (memória de cálculo por apartamento, relatório de assinaturas): use SOMENTE a tabela do BOLETIM DE MEDIÇÃO e ignore as demais páginas."
+      : PROMPT;
 
     const resp = await fetch("https://api.anthropic.com/v1/messages", {
       method: "POST",
@@ -4672,15 +4683,8 @@ exports.extrairMedicoes = onCall(
         messages: [{
           role: "user",
           content: [
-            {
-              type: "image",
-              source: {
-                type: "base64",
-                media_type: mimeType || "image/jpeg",
-                data: imageBase64
-              }
-            },
-            { type: "text", text: PROMPT }
+            anexo,
+            { type: "text", text: promptFinal }
           ]
         }]
       })
@@ -4725,12 +4729,16 @@ exports.extrairMedicoes = onCall(
       })
       .filter(it => it.apartamento && it.servico && it.valor !== 0);
 
-    return {
-      itens,
-      total: Number(resultado.total) || 0,
-      descontos: Number(resultado.descontos) || 0,
-      aPagar: Number(resultado.aPagar) || 0
-    };
+    // Conferência (2026-12-22): Total − Descontos tem que dar o A Pagar. No
+    // BM de dez/26 a IA pegou o desconto do acumulado (31.002,75) com o do
+    // período em "-"; quando não fecha, o desconto vira Total − A Pagar.
+    const total = Number(resultado.total) || 0;
+    const aPagar = Number(resultado.aPagar) || 0;
+    let descontos = Number(resultado.descontos) || 0;
+    if (total > 0 && aPagar > 0 && Math.abs(total - descontos - aPagar) > 1) {
+      descontos = Math.max(0, Math.round((total - aPagar) * 100) / 100);
+    }
+    return { itens, total, descontos, aPagar };
   }
 );
 

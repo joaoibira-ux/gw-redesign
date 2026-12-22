@@ -7,7 +7,7 @@ const firebaseConfig = {
   appId: "1:472820177992:web:2e1b98c9f6ac3a823d0c7d"
 };
 
-const VERSAO = "4.0";
+const VERSAO = "4.1";
 document.getElementById("versao-app").textContent = "v" + VERSAO;
 
 firebase.initializeApp(firebaseConfig);
@@ -19,10 +19,24 @@ const storage = firebase.storage();
 
 let currentImagemUrl = null;
 
-async function uploadImagemMedicao(blob) {
-  const ref = storage.ref(`medicoes/${Date.now()}_${Math.random().toString(36).slice(2)}.jpg`);
-  await ref.put(blob, { contentType: "image/jpeg" });
+async function uploadImagemMedicao(blob, tipo = "image/jpeg") {
+  const ext = tipo === "application/pdf" ? "pdf" : "jpg";
+  const ref = storage.ref(`medicoes/${Date.now()}_${Math.random().toString(36).slice(2)}.${ext}`);
+  await ref.put(blob, { contentType: tipo });
   return await ref.getDownloadURL();
+}
+
+// PDF do boletim (pedido do João, 2026-12-22): vai inteiro pra IA, que lê o
+// texto do arquivo — mais preciso que a foto. Limite de 7 MB por causa do
+// tamanho máximo de uma chamada de Function (o base64 cresce ~33%).
+function lerPdfBase64(file) {
+  return new Promise((resolve, reject) => {
+    if (file.size > 7 * 1024 * 1024) { reject(new Error("PDF maior que 7 MB.")); return; }
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(",")[1]);
+    reader.onerror = () => reject(new Error("Não foi possível ler o PDF."));
+    reader.readAsDataURL(file);
+  });
 }
 
 function escHtml(s) {
@@ -186,20 +200,30 @@ document.getElementById("input-foto").addEventListener("change", async function(
 
   mostrarLoading(true);
   try {
-    const { base64: imageBase64, blob } = await redimensionarImagem(file);
-    const [imagemUrl, resp] = await Promise.all([
-      uploadImagemMedicao(blob),
-      extrairMedicoesFn({ imageBase64, mimeType: "image/jpeg" })
-    ]);
+    const ehPdf = file.type === "application/pdf" || /\.pdf$/i.test(file.name || "");
+    let imagemUrl, resp;
+    if (ehPdf) {
+      const pdfBase64 = await lerPdfBase64(file);
+      [imagemUrl, resp] = await Promise.all([
+        uploadImagemMedicao(file, "application/pdf"),
+        extrairMedicoesFn({ imageBase64: pdfBase64, mimeType: "application/pdf" })
+      ]);
+    } else {
+      const { base64: imageBase64, blob } = await redimensionarImagem(file);
+      [imagemUrl, resp] = await Promise.all([
+        uploadImagemMedicao(blob),
+        extrairMedicoesFn({ imageBase64, mimeType: "image/jpeg" })
+      ]);
+    }
     currentImagemUrl = imagemUrl;
     const dados = resp.data || {};
     if (!dados.itens || dados.itens.length === 0) {
-      alert("Não foi possível identificar itens na imagem. Adicione manualmente na tela a seguir.");
+      alert("Não foi possível identificar itens no arquivo. Adicione manualmente na tela a seguir.");
     }
     abrirRevisao(dados);
   } catch (err) {
     console.error(err);
-    alert("Erro ao processar imagem: " + (err.message || err));
+    alert("Erro ao processar o arquivo: " + (err.message || err));
     currentImagemUrl = null;
   } finally {
     mostrarLoading(false);
