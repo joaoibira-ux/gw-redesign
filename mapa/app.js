@@ -225,7 +225,7 @@ function verServico(e, el) {
     html += `
     <button class="btn-fiscal" onclick="voltarParaPendente(event)">↩ Voltar para pendente</button>`;
   }
-  if (status === "pendente" && ehGesso(nome)) {
+  if (status === "pendente") {
     html += `
     <div class="pop-linha"><span class="pop-label">Reservado</span><span>${escHtml(reservado) || "—"}</span></div>
     <button class="btn-fiscal btn-reserva" onclick="abrirEscolhaReserva(event)">🔒 ${reservado ? "Trocar reserva" : "Reservar p/ funcionário"}</button>`;
@@ -319,7 +319,8 @@ async function salvarFiscal(e) {
   }
 }
 
-// Reserva do Gesso pra um funcionário (pedido do João, 2026-11-11): o
+// Reserva de serviço pra um funcionário (pedido do João, 2026-11-11, só
+// Gesso; liberada pra qualquer serviço pendente em 2026-12-22): o
 // serviço pendente fica azul claro no mapa e na Folha só esse funcionário
 // pode apontá-lo. Fica em locais/{id}.servicos[].reservadoPara = {id, nome}.
 // Mesmos PINs do fiscal.
