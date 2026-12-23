@@ -7,7 +7,7 @@ const firebaseConfig = {
   appId: "1:472820177992:web:2e1b98c9f6ac3a823d0c7d"
 };
 
-const VERSAO = "1.6";
+const VERSAO = "1.7";
 document.getElementById("versao-app").textContent = "v" + VERSAO;
 
 firebase.initializeApp(firebaseConfig);
@@ -72,6 +72,16 @@ function cardHtml(id, c, baixado) {
       </div>` : "";
   const baixaInfo = baixado && c.dataBaixa
     ? `<span>Baixa: ${escHtml(c.dataBaixa)}${c.baixadoPor === "folha" ? " (descontado na folha)" : ""}</span>` : "";
+  // Recebimentos parciais (baixa a menor no Caixa): mostra o que já entrou
+  // e o saldo; na lista de recebidos mostra o valor original da conta.
+  const recs = Array.isArray(c.recebimentos) ? c.recebimentos : [];
+  const parcial = !baixado && recs.length > 0 && c.valorOriginal !== undefined;
+  const valorCard = baixado && c.valorOriginal !== undefined ? c.valorOriginal : c.valor;
+  const linhaParcial = parcial ? `
+      <div class="card-meta">
+        <span class="badge baixado">Parcial</span>
+        <span>Original: ${fmtMoeda(c.valorOriginal)} · Recebido: ${fmtMoeda(c.valorOriginal - (c.valor || 0))} (${recs.map(r => escHtml(r.data) + " " + fmtMoeda(r.valor)).join(", ")})</span>
+      </div>` : "";
   return `
     <div class="card ${baixado ? "baixado" : ""}">
       <div class="card-acoes">
@@ -79,13 +89,13 @@ function cardHtml(id, c, baixado) {
       </div>
       <div class="card-top">
         <div class="card-desc">${adiant ? `<span class="card-item-badge">Adiantamento</span>` : ""}${c.numero ? `<span class="card-item-badge">Nº ${escHtml(c.numero)}</span>` : ""}${escHtml(c.descricao)}</div>
-        <div class="card-valor">${fmtMoeda(c.valor)}</div>
+        <div class="card-valor">${fmtMoeda(valorCard)}</div>
       </div>
       <div class="card-meta">
         <span>${escHtml(c.data)}</span>
         <span class="badge ${baixado ? "baixado" : "aberto"}">${baixado ? "Baixado" : "Em aberto"}</span>
         ${baixaInfo}
-      </div>${linhaAdiant}
+      </div>${linhaParcial}${linhaAdiant}
     </div>`;
 }
 

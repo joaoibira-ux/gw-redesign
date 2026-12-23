@@ -1,8 +1,8 @@
-const VERSION = "areceber-v9";
+const VERSION = "areceber-v10";
 const ASSETS = [
   "./index.html",
   "./style.css?v=1",
-  "./app.js?v=4",
+  "./app.js?v=6",
   "./manifest.json",
   "./Logo-gw.png"
 ];

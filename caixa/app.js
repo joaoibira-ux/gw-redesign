@@ -7,7 +7,7 @@ const firebaseConfig = {
   appId: "1:472820177992:web:2e1b98c9f6ac3a823d0c7d"
 };
 
-const VERSAO_CAIXA = "3.67";
+const VERSAO_CAIXA = "3.68";
 const HORACIO_BASE = -136306.23;
 const JOAO_BASE = -32250;
 document.getElementById("versao-caixa").textContent = "Versão: " + VERSAO_CAIXA;
@@ -453,6 +453,25 @@ async function deletar(id) {
     batch.delete(db.collection("contasPagar").doc(contaPagarCriadaParaExcluir));
   }
 
+  // Desfaz a baixa (integral ou parcial) no Contas a Receber.
+  if (r.contaReceberId) {
+    const restaurar = {
+      valor: r.valorContaReceberAntes,
+      status: r.statusContaReceberAntes || "aberto"
+    };
+    if (r.statusContaReceberAntes !== "baixado") {
+      restaurar.dataBaixa = firebase.firestore.FieldValue.delete();
+      restaurar.numeroBaixa = firebase.firestore.FieldValue.delete();
+    }
+    if (r.eraPrimeiroRecebimento) {
+      restaurar.valorOriginal = firebase.firestore.FieldValue.delete();
+      restaurar.recebimentos = firebase.firestore.FieldValue.delete();
+    } else if (r.recebimentoRegistrado) {
+      restaurar.recebimentos = firebase.firestore.FieldValue.arrayRemove(r.recebimentoRegistrado);
+    }
+    batch.update(db.collection("contasReceber").doc(r.contaReceberId), restaurar);
+  }
+
   batch.commit().catch(() => alert("Erro ao excluir. Tente novamente."));
 }
 
@@ -524,7 +543,31 @@ document.getElementById("form").addEventListener("submit", async function(e) {
     criarContaAReceber(data, desc, saida, comprovante);
   } else if (origem === "JOAO->BAIXA CTAS A RECEBER" || origem === "ANE->BAIXA CTAS A RECEBER") {
     if (!contaReceberSelecionada) { alert("Selecione uma conta a receber. Selecione a origem novamente."); return; }
-    baixarContaAReceber(data, desc, entrada, origem, comprovante);
+    const valorConta = contaReceberSelecionada.conta.valor || 0;
+    if (entrada <= 0) { alert("Informe o valor recebido na Entrada."); return; }
+    if (entrada > valorConta + 0.005) {
+      alert(`O valor recebido (${fmtMoeda(entrada)}) é maior que o saldo da conta (${fmtMoeda(valorConta)}).`);
+      return;
+    }
+    if (entrada < valorConta - 0.005) {
+      const ok = await confirmarModal(
+        `Recebimento PARCIAL\n\nValor da conta: ${fmtMoeda(valorConta)}\nRecebido agora: ${fmtMoeda(entrada)}\nSaldo que continua a receber: ${fmtMoeda(valorConta - entrada)}\n\nConfirma?`
+      );
+      if (!ok) return;
+    }
+    btnAdd.disabled = true;
+    btnAdd.textContent = "Salvando...";
+    try {
+      await baixarContaAReceber(data, desc, entrada, origem, comprovante);
+    } catch (err) {
+      console.error("Erro ao baixar conta a receber:", err);
+      alert(err.message || "Erro ao baixar conta a receber. Tente novamente.");
+      btnAdd.disabled = false;
+      btnAdd.textContent = "+ Adicionar";
+      return;
+    }
+    btnAdd.disabled = false;
+    btnAdd.textContent = "+ Adicionar";
   } else if (origem === "JOAO->CTAS A PAGAR") {
     criarContaAPagar(data, desc, entrada, comprovante);
   } else if (origem === "ANE->EMPRESTIMO") {
@@ -846,7 +889,9 @@ function selecionarContaReceber(id) {
   const entrada = document.getElementById("f-entrada");
   desc.value = `Baixa Cta a Receber${c.numero ? " Nº " + c.numero : ""}: ${c.descricao}`;
   entrada.value = (c.valor || 0).toFixed(2).replace(".", ",");
-  entrada.readOnly = true;
+  // Valor editável: se a Ane receber menos que o valor da conta, ela
+  // corrige aqui e vira recebimento parcial (saldo continua a receber).
+  entrada.readOnly = false;
 }
 
 function selecionarContaPagar(id) {
@@ -899,23 +944,55 @@ function criarContaAReceber(data, desc, saida, comprovante) {
   batch.commit().catch(() => alert("Erro ao criar conta a receber. Tente novamente."));
 }
 
-function baixarContaAReceber(data, desc, entrada, origem, comprovante) {
-  const { id, conta } = contaReceberSelecionada;
-  const numero = String(Object.keys(docsCache).length + 1).padStart(4, "0");
-  const batch = db.batch();
+// Baixa de conta a receber, integral ou parcial (mesmo modelo do Contas a
+// Pagar): valor menor que o saldo -> registra em `recebimentos`, guarda
+// valorOriginal e diminui `valor`; a conta continua em aberto com o saldo.
+// O lançamento guarda o estado anterior pra deletar() desfazer exatamente.
+async function baixarContaAReceber(data, desc, entrada, origem, comprovante) {
+  const { id } = contaReceberSelecionada;
+  const ref = db.collection("contasReceber").doc(id);
+  const recebimento = { data, valor: entrada, criadoEm: new Date().toISOString() };
 
-  batch.set(col.doc(), {
-    data, origem: origem || "JOAO->BAIXA CTAS A RECEBER", descricao: desc,
-    entrada, saida: 0,
-    ...(comprovante ? { comprovanteUrl: comprovante.url, comprovanteNomeArquivo: comprovante.nomeArquivo } : {}),
-    criadoEm: firebase.firestore.FieldValue.serverTimestamp()
+  await db.runTransaction(async tx => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) throw new Error("Essa conta a receber não existe mais.");
+    const conta = snap.data();
+    if (conta.status === "baixado") {
+      throw new Error("Essa conta já foi baixada (por outro lançamento) — não é possível baixar de novo.");
+    }
+    const numero = String(Object.keys(docsCache).length + 1).padStart(4, "0");
+    const valorAtual = conta.valor || 0;
+    if (entrada > valorAtual + 0.005) {
+      throw new Error(`O valor recebido é maior que o saldo atual da conta (${fmtMoeda(valorAtual)}).`);
+    }
+    const integral = entrada >= valorAtual - 0.005;
+    const eraPrimeiroRecebimento = conta.valorOriginal === undefined;
+
+    tx.set(col.doc(), {
+      data, origem: origem || "JOAO->BAIXA CTAS A RECEBER", descricao: desc,
+      entrada, saida: 0,
+      contaReceberId: id,
+      valorContaReceberAntes: valorAtual,
+      statusContaReceberAntes: conta.status || "aberto",
+      eraPrimeiroRecebimento,
+      recebimentoRegistrado: recebimento,
+      ...(comprovante ? { comprovanteUrl: comprovante.url, comprovanteNomeArquivo: comprovante.nomeArquivo } : {}),
+      criadoEm: firebase.firestore.FieldValue.serverTimestamp()
+    });
+
+    const upd = {
+      valorOriginal: eraPrimeiroRecebimento ? valorAtual : conta.valorOriginal,
+      recebimentos: firebase.firestore.FieldValue.arrayUnion(recebimento)
+    };
+    if (integral) {
+      upd.status = "baixado"; upd.dataBaixa = data; upd.numeroBaixa = numero;
+      // Baixa integral sem parcial anterior: mantém o valor (como antes).
+      upd.valor = eraPrimeiroRecebimento ? valorAtual : 0;
+    } else {
+      upd.valor = Math.round((valorAtual - entrada) * 100) / 100;
+    }
+    tx.update(ref, upd);
   });
-
-  batch.update(db.collection("contasReceber").doc(id), {
-    status: "baixado", dataBaixa: data, numeroBaixa: numero
-  });
-
-  batch.commit().catch(() => alert("Erro ao baixar conta a receber. Tente novamente."));
 }
 
 function criarContaAPagar(data, desc, entrada, comprovante) {
