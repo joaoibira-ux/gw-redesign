@@ -7,7 +7,7 @@ const firebaseConfig = {
   appId: "1:472820177992:web:2e1b98c9f6ac3a823d0c7d"
 };
 
-const VERSAO_CAIXA = "3.68";
+const VERSAO_CAIXA = "3.69";
 const HORACIO_BASE = -136306.23;
 const JOAO_BASE = -32250;
 document.getElementById("versao-caixa").textContent = "Versão: " + VERSAO_CAIXA;
@@ -454,7 +454,7 @@ async function deletar(id) {
   }
 
   // Desfaz a baixa (integral ou parcial) no Contas a Receber.
-  if (r.contaReceberId) {
+  if (r.baixaContaReceberId) {
     const restaurar = {
       valor: r.valorContaReceberAntes,
       status: r.statusContaReceberAntes || "aberto"
@@ -469,7 +469,7 @@ async function deletar(id) {
     } else if (r.recebimentoRegistrado) {
       restaurar.recebimentos = firebase.firestore.FieldValue.arrayRemove(r.recebimentoRegistrado);
     }
-    batch.update(db.collection("contasReceber").doc(r.contaReceberId), restaurar);
+    batch.update(db.collection("contasReceber").doc(r.baixaContaReceberId), restaurar);
   }
 
   batch.commit().catch(() => alert("Erro ao excluir. Tente novamente."));
@@ -971,7 +971,10 @@ async function baixarContaAReceber(data, desc, entrada, origem, comprovante) {
     tx.set(col.doc(), {
       data, origem: origem || "JOAO->BAIXA CTAS A RECEBER", descricao: desc,
       entrada, saida: 0,
-      contaReceberId: id,
+      // NÃO usar "contaReceberId": esse nome é do vínculo de adiantamento e a
+      // Cloud Function adiantamentoCaixaParaReceber apaga a conta vinculada
+      // quando o lançamento não é adiantamento (apagou a Bm018 em 23/12/2026).
+      baixaContaReceberId: id,
       valorContaReceberAntes: valorAtual,
       statusContaReceberAntes: conta.status || "aberto",
       eraPrimeiroRecebimento,

@@ -1,8 +1,8 @@
-const VERSION = "caixa-v138";
+const VERSION = "caixa-v139";
 const ASSETS = [
   "./index.html",
   "./style.css?v=35",
-  "./app.js?v=97",
+  "./app.js?v=98",
   "./manifest.json",
   "./Logo-gw.png",
   "./Aviso iPhone.png",
