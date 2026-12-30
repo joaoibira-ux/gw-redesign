@@ -2332,8 +2332,22 @@ async function processarApontamentoProducao(registros, aplicar) {
         const sv = servs[idx];
         const cat_ = catalogo.get(sv.id) || {};
         it.servico = cat_.nomeMapa || cat_.nome || sv.nome;
-        if (sv.status === "em_pagamento") { itens.push({ ...it, ok: false, motivo: `já está na folha${sv.funcionario ? " (" + sv.funcionario.nome + ")" : ""}` }); continue; }
-        if (sv.status === "concluido") { itens.push({ ...it, ok: false, motivo: "já foi pago" }); continue; }
+        // Achado real (18/12 e 30/12/2026): o "1" do apto do 1º andar vem
+        // colado na letra do bloco e a leitura descarta ("KL2J107" lido J07).
+        // Se o apto de 2 dígitos já foi feito e o mesmo serviço está pendente
+        // no "1xx" do mesmo bloco, avisa a provável troca na mensagem.
+        const dica = () => {
+          if (apNum.length > 2) return "";
+          const alt = `${cond}${bloco}1${apNum.length === 1 ? "0" + apNum : apNum}`;
+          const altDoc = localPorIdent.get(alt);
+          if (!altDoc) return "";
+          const altSv = (altDoc.data().servicos || []).find(x => categoriaServicoProducao((catalogo.get(x.id) || {}).nome || x.nome) === cat);
+          return altSv && altSv.status === "pendente"
+            ? ` — ATENÇÃO: no ${alt} esse serviço está pendente. Se a ficha diz ${alt}, a leitura perdeu o "1": reescreva o código com o 1 bem separado da letra do bloco (ex.: ${alt.slice(0, 2)} ${bloco} 1${alt.slice(-2)}) e mande nova foto`
+            : "";
+        };
+        if (sv.status === "em_pagamento") { itens.push({ ...it, ok: false, motivo: `já está na folha${sv.funcionario ? " (" + sv.funcionario.nome + ")" : ""}${dica()}` }); continue; }
+        if (sv.status === "concluido") { itens.push({ ...it, ok: false, motivo: "já foi pago" + dica() }); continue; }
         if (sv.reservadoPara && sv.reservadoPara.id !== func.id) { itens.push({ ...it, ok: false, motivo: `reservado para ${sv.reservadoPara.nome}` }); continue; }
         if (cat_.liberadoFolha === false) { itens.push({ ...it, ok: false, motivo: "serviço bloqueado pra apontamento no catálogo" }); continue; }
         if (cat !== "tratamento" && !producao) { itens.push({ ...it, ok: false, motivo: "funcionário não é de produção (só Tratamento)" }); continue; }
