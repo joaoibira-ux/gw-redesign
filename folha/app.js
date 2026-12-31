@@ -10,7 +10,7 @@ const firebaseConfig = {
 firebase.initializeApp(firebaseConfig);
 const db = firebase.firestore();
 
-const VERSAO = "5.73";
+const VERSAO = "5.74";
 const VALOR_HORA_PINTOR = 10.94;
 
 // Limites de ajudante/pintor por diária no mesmo dia (Configurações) — o
@@ -2566,6 +2566,11 @@ function mostrarComprovante(gruposData, encData, valorEnc, nServ, totalGeral, pa
         <span class="cp-linha-valor"${subtotalEnc < 0 ? ' style="color:#c62828"' : ''}>${fmtMoeda(subtotalEnc)}</span>
       </div>`;
   }
+  // Fora da folha (pedido do João, 2026-12-31): inativo ou líquido negativo
+  // não entra — mesma regra do fechamento no Caixa (ficaForaDaFolha): vales
+  // continuam em aberto e serviços/diárias ficam pra próxima folha.
+  const foraFolha = [];
+  const foraIds = new Set();
   const gruposHtml = gruposData.map(g => {
     const sub    = g.itens.reduce((a, e) => a + Number(e.valor), 0);
     const { inss, passagens } = calcularDescontosFixos(g.funcionario);
@@ -2591,6 +2596,12 @@ function mostrarComprovante(gruposData, encData, valorEnc, nServ, totalGeral, pa
     if (inss > 0) descontosPessoa.push({ label: 'INSS', valor: inss });
     if (passagens > 0) descontosPessoa.push({ label: 'Passagens', valor: passagens });
     const subtotalPessoa = Math.round((sub - inss - passagens - adiantPessoa) * 100) / 100; // pode ser negativo
+    const inativo = (_todosFunc || []).some(x => x.id === g.funcionario.id && x.ativo === false);
+    if (inativo || subtotalPessoa < 0) {
+      foraFolha.push(`${g.funcionario.nome} (${inativo ? 'inativo' : 'negativo ' + fmtMoeda(subtotalPessoa)})`);
+      if (g.funcionario.id) foraIds.add(g.funcionario.id);
+      return '';
+    }
     descontosAdiant(g.funcionario, subtotalPessoa).out.forEach(d => descontosPessoa.push(d));
     totalLiquidoSoma += Math.max(0, subtotalPessoa); // negativo conta como 0 no total
     const totalHoras = g.itens.reduce((a, e) => a + (Number(e.horas) || 0), 0);
@@ -2612,7 +2623,7 @@ function mostrarComprovante(gruposData, encData, valorEnc, nServ, totalGeral, pa
   const totalLiquido = totalLiquidoSoma; // negativos contam como 0
 
   // Ajusta pagamentos para tela de sucesso (desconta adiantamento + INSS + passagens por funcionário)
-  const pagamentosAjustados = pagamentos.map(p => {
+  const pagamentosAjustados = pagamentos.filter(p => !foraIds.has(p.id)).map(p => {
     const { inss, passagens } = calcularDescontosFixos(p);
     const adiantP = adiantItensOrdenados(p).reduce((a, it) => a + it.valor, 0);
     return {
@@ -2673,6 +2684,7 @@ function mostrarComprovante(gruposData, encData, valorEnc, nServ, totalGeral, pa
         <div class="cp-body">
           ${encHtml}
           ${gruposHtml}
+          ${foraFolha.length ? `<div style="padding:6px 10px;font-size:0.72rem;color:#8d6e63">Fora da folha (fica pra próxima, vales em aberto): ${foraFolha.map(escHtml).join(' · ')}</div>` : ''}
         </div>
         <div class="cp-footer">
           <span class="cp-total-l">TOTAL GERAL</span>

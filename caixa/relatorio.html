@@ -690,7 +690,7 @@
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-functions-compat.js"></script>
 <script>
-  const VERSAO = "2.68";
+  const VERSAO = "2.69";
 
   // ── Loading overlay ──────────────────────────────────────
   const _rlMsgs = [
@@ -1892,6 +1892,19 @@
 
   // Mapa funcionarioId -> CPF atual, pra buscarAdiantamento() saber o CPF do
   // funcionário-alvo sem precisar tocar em cada chamador.
+  // Fora da folha (pedido do João, 2026-12-31): funcionário INATIVO ou com
+  // líquido NEGATIVO não entra na folha — não aparece, não soma no total,
+  // os vales continuam em aberto no A Receber (nada é baixado) e os
+  // serviços/diárias dele ficam pra próxima folha. Vale pra prévia, total e
+  // fechamento (e o comprovante da Folha). Encarregado não entra na regra.
+  function montarInativosIds(funcionariosSnap) {
+    return new Set((funcionariosSnap ? funcionariosSnap.docs : []).filter(d => d.data().ativo === false).map(d => d.id));
+  }
+  function ficaForaDaFolha(g, liquido, inativosIds) {
+    if (!g || g.isEncarregado) return false;
+    return (!!g.funcionario?.id && inativosIds.has(g.funcionario.id)) || liquido < 0;
+  }
+
   function montarCpfPorId(funcionariosSnap) {
     const map = new Map();
     (funcionariosSnap ? funcionariosSnap.docs : []).forEach(d => {
@@ -2195,6 +2208,8 @@
 
     let totalBruto = 0, totalInss = 0, totalPassagens = 0, totalAdiant = 0, totalLiqPrev = 0;
     const cpfPorId = montarCpfPorId(_funcionariosSnap);
+    const inativosIdsPrev = montarInativosIds(_funcionariosSnap);
+    const foraPrev = [];
     const linhas = grupos.map(g => {
       const temProd = !g.isEncarregado && funcTemProducao(g.funcionario?.cargo, g.funcionario?.nome, g.funcionario?.id);
       const temDia  = !g.isEncarregado && funcTemDiaria(g.funcionario?.cargo, g.funcionario?.nome, g.funcionario?.id);
@@ -2231,6 +2246,10 @@
         const passagens = desc.passagens;
         const adiant = itensAd.reduce((s, e) => s + e.valor, 0);
         const liq = Math.round((bruto - inss - passagens - adiant) * 100) / 100; // mostra negativo; centavos (INSS 180,525 etc.)
+        if (ficaForaDaFolha(g, liq, inativosIdsPrev)) {
+          foraPrev.push(`${g.funcionario.nome} (${inativosIdsPrev.has(g.funcionario.id) ? 'inativo' : 'negativo ' + fmt(liq)})`);
+          return '';
+        }
         const vaiProCR = saldoNegativoAdiant(liq, adiant);
         totalBruto     += bruto;
         totalInss      += inss;
@@ -2266,6 +2285,7 @@
           <span style="color:#ef9a9a">${totalAdiant > 0 ? '- '+fmt(totalAdiant) : '—'}</span>
           <span>${fmt(totalLiq)}</span>
         </div>
+        ${foraPrev.length ? `<div style="padding:8px 16px;font-size:0.75rem;color:#8d6e63">Fora da folha (fica pra próxima, vales em aberto): ${foraPrev.map(escHtml).join(' · ')}</div>` : ''}
       </div>`;
     renderPrevisaoQuinzena();
   }
@@ -2464,6 +2484,7 @@
     if (_receberAdiantSnap) somarAdiantamentosReceber(_receberAdiantSnap.docs, adiantLista);
     const descontosMap = montarDescontosMap();
     const cpfPorId = montarCpfPorId(_funcionariosSnap);
+    const inativosIdsTot = montarInativosIds(_funcionariosSnap);
 
     let totalLiq = 0;
     grupos.forEach(g => {
@@ -2490,7 +2511,9 @@
       const desc = descontosMap.get(g.funcionario?.id) ?? descontosMap.get(normNome(g.funcionario?.nome)) ?? { inss: 0, passagens: 0 };
       const itensAd = bruto > 0 ? buscarAdiantamentoItens(adiantLista, g.funcionario?.nome, cpfPorId.get(g.funcionario?.id)) : [];
       const adiant = itensAd.reduce((s, e) => s + e.valor, 0);
-      totalLiq += Math.max(0, Math.round((bruto - desc.inss - desc.passagens - adiant) * 100) / 100); // negativo conta como 0
+      const liqTot = Math.round((bruto - desc.inss - desc.passagens - adiant) * 100) / 100;
+      if (ficaForaDaFolha(g, liqTot, inativosIdsTot)) return;
+      totalLiq += Math.max(0, liqTot); // negativo conta como 0
     });
     return totalLiq;
   }
@@ -2964,6 +2987,9 @@
 
       const adiantDescontados = new Set(); // paths dos docs de adiantamento abatidos inteiros nesta folha
       const saldosNegativos = [];          // líquido negativo → novo documento no A Receber
+      const inativosIdsF = montarInativosIds(funcSnap);
+      const foraIds = new Set(), foraNomes = new Set(), foraLista = []; // fora da folha (inativo / negativo)
+      const ehFora = f => !!f && ((f.id && foraIds.has(f.id)) || foraNomes.has(normNome(f.nome)));
       let totalLiquidoFechamento = 0;
       grupos.forEach(g => {
         const temProd = !g.isEncarregado && funcTemProducaoLocal(g.funcionario?.cargo, g.funcionario?.nome, g.funcionario?.id);
@@ -3012,9 +3038,16 @@
         // Todos os vales são descontados; líquido negativo vira um novo
         // documento no A Receber pra próxima quinzena (saldoNegativoAdiant).
         const itensAdiant = bruto > 0 ? buscarAdiantamentoItens(adiantLista, g.funcionario.nome, cpfPorId.get(g.funcionario.id)) : [];
-        itensAdiant.forEach(a => { if (a.ref) adiantDescontados.add(a.ref.path); });
         const adiantPessoa = itensAdiant.reduce((t, a) => t + a.valor, 0);
         const liquidoPessoa = Math.round((bruto - descFechamento.inss - descFechamento.passagens - adiantPessoa) * 100) / 100;
+        if ((bruto > 0 || adiantPessoa > 0) && ficaForaDaFolha(g, liquidoPessoa, inativosIdsF)) {
+          if (g.funcionario.id) foraIds.add(g.funcionario.id);
+          foraNomes.add(normNome(g.funcionario.nome));
+          foraLista.push(`${g.funcionario.nome} (${inativosIdsF.has(g.funcionario.id) ? 'inativo' : 'líquido negativo R$ ' + fmt(liquidoPessoa)})`);
+          return; // nada pago, nada descontado, vales continuam em aberto
+        }
+        if (!g.isEncarregado && g.funcionario.id && inativosIdsF.has(g.funcionario.id)) return;
+        itensAdiant.forEach(a => { if (a.ref) adiantDescontados.add(a.ref.path); });
         const vaiProCR = saldoNegativoAdiant(liquidoPessoa, adiantPessoa);
         if (vaiProCR > 0) saldosNegativos.push({ funcionario: g.funcionario, cpf: cpfPorId.get(g.funcionario.id) || null, valor: vaiProCR });
         totalBruto     += bruto;
@@ -3052,6 +3085,7 @@
       porFuncProducao.forEach((info, key) => {
         const itens = porFuncItens.get(key) || [];
         if (!itens.length || vistosItens.has(itens)) return;
+        if (ehFora(info)) return;
         vistosItens.add(itens);
         folhaProducaoParaTelegram.push({
           nome: info.nome, cargo: info.cargo || '',
@@ -3072,7 +3106,8 @@
       }
 
       const dataVencimento = fmtDataBR(proximaSexta());
-      const resumo = `Folha: R$ ${fmt(totalFolha)}\n\nVai ser criada uma conta a pagar com vencimento em ${dataVencimento}.\nOs serviços em medição serão marcados como concluídos, e as diárias zeradas.`;
+      const resumo = `Folha: R$ ${fmt(totalFolha)}\n\nVai ser criada uma conta a pagar com vencimento em ${dataVencimento}.\nOs serviços em medição serão marcados como concluídos, e as diárias zeradas.`
+        + (foraLista.length ? `\n\nFORA DA FOLHA (serviços/diárias ficam pra próxima, vales continuam em aberto):\n${foraLista.map(x => '• ' + x).join('\n')}` : '');
       if (!confirm('Fechar Medição/Folha?\n\n' + resumo)) return;
 
       // Mês de referência da folha (pedido do João, 2026-12-16): gravado
@@ -3133,6 +3168,7 @@
         const novos = servicos.map(s => {
           if (s.status !== 'em_pagamento') return s;
           const found    = lookup.get(`${doc.id}:${s.nome}`) || lookup.get(`${doc.id}:${nomeAbrev(s.nome)}`) || {};
+          if (ehFora(s.funcionario || found.funcionario)) return s; // fora da folha: continua "Na folha" pra próxima
           const executor = s.funcionario || found.funcionario || null;
           // custoPorServico (preço ao vivo, calculado por id do catálogo)
           // primeiro — achado real, 2026-09-18: found.valor vem do retrato
@@ -3155,6 +3191,7 @@
       });
 
       diariasSnap.docs.forEach(doc => {
+        if (ehFora({ id: doc.data().funcionarioId, nome: doc.data().funcionarioNome })) return; // fora da folha: diárias ficam
         const futuro = diariasFuturoPorDoc.get(doc.id);
         if (futuro && futuro.length) batch.update(doc.ref, { dias: futuro });
         else batch.delete(doc.ref);
